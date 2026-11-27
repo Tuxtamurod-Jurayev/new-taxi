@@ -197,7 +197,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
             <button
               key={item.id}
               onClick={() => setTab(item.id as any)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all duration-200 cursor-pointer border ${
+              className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-all duration-200 cursor-pointer border ${
                 tab === item.id
                   ? 'bg-amber-100 text-amber-900 border-amber-200 shadow-xs'
                   : 'bg-white text-slate-600 border-slate-200/70 hover:bg-slate-100'
@@ -227,7 +227,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs"
               >
                 <div className="text-xs text-slate-500">{c.label}</div>
-                <div className="text-lg font-black text-slate-900 mt-1">{c.val}</div>
+                <div className="text-lg font-medium text-slate-900 mt-1">{c.val}</div>
               </div>
             ))}
           </div>
@@ -420,14 +420,14 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       {tab === 'customers' && (
         <div className="grid lg:grid-cols-2 gap-6">
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 space-y-3 shadow-xs">
-            <h3 className="font-bold text-sm text-slate-900">Mijozlar</h3>
+            <h3 className="font-medium text-sm text-slate-900">Mijozlar</h3>
             {customers.map((c) => (
               <div
                 key={c.id}
                 className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs"
               >
                 <div>
-                  <div className="font-bold text-slate-900">
+                  <div className="font-medium text-slate-900">
                     {c.first_name} {c.last_name}
                   </div>
                   <div className="text-slate-500">
@@ -436,7 +436,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 </div>
                 <button
                   onClick={() => blockCustomer(c.user_id, !c.is_blocked)}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                  className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition ${
                     c.is_blocked
                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                       : 'bg-rose-50 text-rose-700 border border-rose-200'
@@ -449,13 +449,13 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
           </div>
 
           <div className="bg-white border border-slate-200/70 rounded-2xl p-4 space-y-3 shadow-xs">
-            <h3 className="font-bold text-sm text-slate-900">Shikoyatlar</h3>
+            <h3 className="font-medium text-sm text-slate-900">Shikoyatlar</h3>
             {complaints.map((cmp) => (
               <div
                 key={cmp.id}
                 className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs space-y-1.5"
               >
-                <div className="flex justify-between items-center font-bold">
+                <div className="flex justify-between items-center font-medium">
                   <span className="text-slate-900">{cmp.subject}</span>
                   <span
                     className={`px-2 py-0.5 rounded-full uppercase text-[10px] ${
@@ -475,7 +475,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                   {cmp.status !== 'resolved' && (
                     <button
                       onClick={() => resolveComplaint(cmp.id)}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-bold cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium cursor-pointer"
                     >
                       Hal qilindi
                     </button>
@@ -502,7 +502,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               <button
                 key={st || 'all'}
                 onClick={() => setOrderFilter(st)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium cursor-pointer border transition ${
                   orderFilter === st
                     ? 'bg-amber-100 text-amber-900 border-amber-200'
                     : 'bg-white text-slate-600 border-slate-200/70 hover:bg-slate-100'
@@ -534,15 +534,15 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                     <td className="p-3 text-slate-600">
                       {o.customer_first_name} / {o.driver_first_name || '—'}
                     </td>
-                    <td className="p-3 font-bold text-blue-600">
+                    <td className="p-3 font-medium text-blue-600">
                       {formatSum(o.trip_final_price ?? o.estimated_price)}
                     </td>
-                    <td className="p-3 uppercase font-bold text-slate-700">{o.status}</td>
+                    <td className="p-3 uppercase font-medium text-slate-700">{o.status}</td>
                     <td className="p-3">
                       {!['completed', 'cancelled'].includes(o.status) && (
                         <button
                           onClick={() => cancelOrder(o.id)}
-                          className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-medium cursor-pointer"
                         >
                           Bekor qilish
                         </button>
@@ -563,7 +563,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               key={tar.id}
               className="p-5 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-3"
             >
-              <div className="font-bold text-base text-blue-600">
+              <div className="font-medium text-base text-blue-600">
                 {tar.name} ({tar.zone})
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
@@ -592,7 +592,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               </div>
               <button
                 onClick={() => saveTariff(tar)}
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer transition"
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-medium text-xs cursor-pointer transition"
               >
                 Tarifni saqlash
               </button>
@@ -721,10 +721,10 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       {tab === 'reports' && reports && (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="font-bold text-sm text-slate-900">Kunlik tushum dinamikasi</h3>
+            <h3 className="font-medium text-sm text-slate-900">Kunlik tushum dinamikasi</h3>
             <button
               onClick={downloadCsv}
-              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition shadow-xs"
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs flex items-center gap-2 cursor-pointer transition shadow-xs"
             >
               <Download className="h-4 w-4" /> Excel / CSV yuklab olish
             </button>
@@ -741,7 +741,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                       <span>
                         {d.period} ({d.trips} safar)
                       </span>
-                      <span className="text-blue-600 font-bold">{formatSum(d.revenue)}</span>
+                      <span className="text-blue-600 font-medium">{formatSum(d.revenue)}</span>
                     </div>
                     <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
                       <div
@@ -757,7 +757,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
 
           <div className="grid md:grid-cols-2 gap-4">
             <div className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-2">
-              <h4 className="font-bold text-sm text-slate-900">Eng faol haydovchilar</h4>
+              <h4 className="font-medium text-sm text-slate-900">Eng faol haydovchilar</h4>
               {reports.topDrivers.map((d: any) => (
                 <div
                   key={d.id}
@@ -766,14 +766,14 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                   <span className="font-medium text-slate-700">
                     {d.first_name} {d.last_name} ({d.total_trips} safar)
                   </span>
-                  <span className="font-bold text-emerald-600">
+                  <span className="font-medium text-emerald-600">
                     {formatSum(d.total_earnings)}
                   </span>
                 </div>
               ))}
             </div>
             <div className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-2">
-              <h4 className="font-bold text-sm text-slate-900">Administrator Audit Jurnali</h4>
+              <h4 className="font-medium text-sm text-slate-900">Administrator Audit Jurnali</h4>
               {logs.slice(0, 8).map((l: any) => (
                 <div
                   key={l.id}

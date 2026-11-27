@@ -71,7 +71,7 @@ export function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-800 font-bold gap-2">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-800 font-medium gap-2">
         <span className="h-3 w-3 rounded-full bg-amber-400 animate-ping" />
         Yagona Taxi yuklanmoqda...
       </div>
