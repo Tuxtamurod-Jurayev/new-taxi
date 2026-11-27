@@ -1,0 +1,17 @@
+{
+  "name": "yagona-taxi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Yagona Taxi — Unified Online Taxi Platform (Customer, Driver, Admin)",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "npm --workspace=apps/api run start:dev",
+    "dev:web": "npm --workspace=apps/web run dev",
+    "build": "npm --workspace=apps/api run build && npm --workspace=apps/web run build",
+    "test": "npm --workspace=apps/api test"
+  }
+}

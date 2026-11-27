@@ -1,0 +1,368 @@
+-- Yagona Taxi — Production PostgreSQL + PostGIS Schema
+-- Matches all 17 core tables from Technical Specification (Section 10)
+
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  phone TEXT UNIQUE NOT NULL,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  password_hash TEXT,
+  avatar_url TEXT,
+  language TEXT NOT NULL DEFAULT 'uz',
+  is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS roles (
+  id SERIAL PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL CHECK (name IN ('customer', 'driver', 'admin'))
+);
+
+CREATE TABLE IF NOT EXISTS user_roles (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_id INTEGER NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  PRIMARY KEY (user_id, role_id)
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rating NUMERIC(3,2) NOT NULL DEFAULT 5.00,
+  total_orders INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS drivers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  passport_number TEXT NOT NULL,
+  license_number TEXT NOT NULL,
+  verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'approved', 'rejected', 'blocked')),
+  is_online BOOLEAN NOT NULL DEFAULT FALSE,
+  is_busy BOOLEAN NOT NULL DEFAULT FALSE,
+  rating NUMERIC(3,2) NOT NULL DEFAULT 5.00,
+  total_trips INTEGER NOT NULL DEFAULT 0,
+  daily_earnings BIGINT NOT NULL DEFAULT 0,
+  total_earnings BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS vehicles (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT UNIQUE NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  brand TEXT NOT NULL,
+  model TEXT NOT NULL,
+  plate_number TEXT NOT NULL,
+  color TEXT NOT NULL,
+  photo_url TEXT
+);
+
+CREATE TABLE IF NOT EXISTS driver_documents (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  doc_type TEXT NOT NULL,
+  doc_number TEXT NOT NULL,
+  file_url TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  reviewed_by TEXT REFERENCES users(id),
+  reviewed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS tariffs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  zone TEXT NOT NULL DEFAULT 'Toshkent',
+  base_fare INTEGER NOT NULL DEFAULT 5000,
+  per_km_rate INTEGER NOT NULL DEFAULT 2000,
+  min_fare INTEGER NOT NULL DEFAULT 5000,
+  free_wait_seconds INTEGER NOT NULL DEFAULT 60,
+  wait_rate_per_min INTEGER NOT NULL DEFAULT 0,
+  cancel_fee INTEGER NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  driver_id TEXT REFERENCES drivers(id),
+  tariff_id TEXT NOT NULL REFERENCES tariffs(id),
+  tariff_snapshot JSONB NOT NULL,
+  pickup_address TEXT NOT NULL,
+  dropoff_address TEXT NOT NULL,
+  pickup_lat DOUBLE PRECISION NOT NULL,
+  pickup_lng DOUBLE PRECISION NOT NULL,
+  dropoff_lat DOUBLE PRECISION NOT NULL,
+  dropoff_lng DOUBLE PRECISION NOT NULL,
+  pickup_geom GEOGRAPHY(Point, 4326),
+  dropoff_geom GEOGRAPHY(Point, 4326),
+  estimated_distance_km NUMERIC(8,3) NOT NULL,
+  estimated_price INTEGER NOT NULL,
+  payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'card', 'ewallet')),
+  status TEXT NOT NULL DEFAULT 'searching' CHECK (
+    status IN ('searching', 'accepted', 'arriving', 'arrived', 'waiting', 'in_progress', 'completed', 'cancelled')
+  ),
+  arrived_at TIMESTAMPTZ,
+  free_wait_ends_at TIMESTAMPTZ,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id);
+CREATE INDEX IF NOT EXISTS idx_orders_driver ON orders(driver_id);
+
+CREATE TABLE IF NOT EXISTS order_status_history (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  from_status TEXT,
+  to_status TEXT NOT NULL,
+  changed_by TEXT NOT NULL REFERENCES users(id),
+  note TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS driver_locations (
+  driver_id TEXT PRIMARY KEY REFERENCES drivers(id) ON DELETE CASCADE,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  heading DOUBLE PRECISION DEFAULT 0,
+  accuracy DOUBLE PRECISION DEFAULT 10,
+  location GEOGRAPHY(Point, 4326),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS trips (
+  id TEXT PRIMARY KEY,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  driver_id TEXT NOT NULL REFERENCES drivers(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  start_lat DOUBLE PRECISION NOT NULL,
+  start_lng DOUBLE PRECISION NOT NULL,
+  end_lat DOUBLE PRECISION,
+  end_lng DOUBLE PRECISION,
+  distance_km NUMERIC(8,3) NOT NULL DEFAULT 0,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  waiting_seconds INTEGER NOT NULL DEFAULT 0,
+  final_price INTEGER NOT NULL DEFAULT 0,
+  started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  ended_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS trip_locations (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy DOUBLE PRECISION DEFAULT 10,
+  speed_kmh DOUBLE PRECISION DEFAULT 0,
+  accepted BOOLEAN NOT NULL DEFAULT TRUE,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  amount INTEGER NOT NULL,
+  method TEXT NOT NULL CHECK (method IN ('cash', 'card', 'ewallet')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'paid', 'failed', 'refunded')),
+  confirmed_by TEXT REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS ratings (
+  id TEXT PRIMARY KEY,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  from_user_id TEXT NOT NULL REFERENCES users(id),
+  to_driver_id TEXT NOT NULL REFERENCES drivers(id),
+  score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+  comment TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'info',
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS complaints (
+  id TEXT PRIMARY KEY,
+  order_id TEXT REFERENCES orders(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  subject TEXT NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_review', 'resolved')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS admin_logs (
+  id TEXT PRIMARY KEY,
+  admin_id TEXT NOT NULL REFERENCES users(id),
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  details JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO roles (name) VALUES ('customer'), ('driver'), ('admin') ON CONFLICT DO NOTHING;
+
+
+-- TZ 2.0 Extensions
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS destination_type TEXT NOT NULL DEFAULT 'standard' CHECK (destination_type IN ('standard', 'open_trip'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS selected_route_geometry JSONB;
+
+CREATE TABLE IF NOT EXISTS waiting_sessions (
+  id TEXT PRIMARY KEY,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  arrived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  free_wait_seconds INTEGER NOT NULL DEFAULT 60,
+  wait_rate_per_min INTEGER NOT NULL DEFAULT 500,
+  ended_at TIMESTAMPTZ,
+  paid_minutes INTEGER NOT NULL DEFAULT 0,
+  total_charge INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS waiting_charges (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES waiting_sessions(id) ON DELETE CASCADE,
+  paid_minutes INTEGER NOT NULL,
+  rate_per_min INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS route_history (
+  id TEXT PRIMARY KEY,
+  order_id TEXT REFERENCES orders(id) ON DELETE CASCADE,
+  route_type TEXT NOT NULL DEFAULT 'primary',
+  distance_km NUMERIC(8,3) NOT NULL,
+  duration_min INTEGER NOT NULL,
+  geometry JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS trip_gps_points (
+  id TEXT PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(id) ON DELETE CASCADE,
+  lat DOUBLE PRECISION NOT NULL,
+  lng DOUBLE PRECISION NOT NULL,
+  accuracy DOUBLE PRECISION DEFAULT 10,
+  speed_kmh DOUBLE PRECISION DEFAULT 0,
+  accepted BOOLEAN NOT NULL DEFAULT TRUE,
+  recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  sender_id TEXT NOT NULL REFERENCES users(id),
+  sender_role TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS call_logs (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  caller_id TEXT NOT NULL REFERENCES users(id),
+  callee_id TEXT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL DEFAULT 'initiated',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS cargo_types (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  base_fare INTEGER NOT NULL,
+  per_km_rate INTEGER NOT NULL,
+  max_weight_kg INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cargo_vehicles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  capacity_kg INTEGER NOT NULL,
+  base_fare INTEGER NOT NULL,
+  per_km_rate INTEGER NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS cargo_orders (
+  id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  driver_id TEXT REFERENCES drivers(id),
+  vehicle_type_id TEXT NOT NULL REFERENCES cargo_vehicles(id),
+  cargo_type TEXT NOT NULL,
+  weight_kg INTEGER NOT NULL,
+  dimensions TEXT,
+  notes TEXT,
+  receiver_name TEXT NOT NULL,
+  receiver_phone TEXT NOT NULL,
+  pickup_address TEXT NOT NULL,
+  dropoff_address TEXT NOT NULL,
+  pickup_lat DOUBLE PRECISION NOT NULL,
+  pickup_lng DOUBLE PRECISION NOT NULL,
+  dropoff_lat DOUBLE PRECISION NOT NULL,
+  dropoff_lng DOUBLE PRECISION NOT NULL,
+  distance_km NUMERIC(8,3) NOT NULL,
+  estimated_price INTEGER NOT NULL,
+  loader_needed BOOLEAN NOT NULL DEFAULT FALSE,
+  floor_carry INTEGER NOT NULL DEFAULT 0,
+  delivery_otp TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'searching',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS cargo_photos (
+  id TEXT PRIMARY KEY,
+  cargo_order_id TEXT NOT NULL REFERENCES cargo_orders(id) ON DELETE CASCADE,
+  photo_url TEXT NOT NULL,
+  photo_type TEXT NOT NULL DEFAULT 'cargo',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notification_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  sound_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  vibration_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  repeat_interval_sec INTEGER NOT NULL DEFAULT 8,
+  chat_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  call_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  cargo_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  gps_calc_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  route_mode TEXT NOT NULL DEFAULT 'alternative'
+);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  order_id TEXT,
+  channel TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+
+-- TZ 2.1 Extensions: Service Type Isolation, Tiered Tariffs & In-Trip Idle Wait
+ALTER TABLE drivers ADD COLUMN IF NOT EXISTS service_type TEXT NOT NULL DEFAULT 'passenger' CHECK (service_type IN ('passenger', 'cargo'));
+ALTER TABLE tariffs ADD COLUMN IF NOT EXISTS included_km NUMERIC(6,2) NOT NULL DEFAULT 2;
+ALTER TABLE tariffs ADD COLUMN IF NOT EXISTS idle_wait_rate_per_min INTEGER NOT NULL DEFAULT 800;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS last_moved_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS idle_wait_seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE trips ADD COLUMN IF NOT EXISTS idle_wait_charge INTEGER NOT NULL DEFAULT 0;

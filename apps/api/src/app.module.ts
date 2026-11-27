@@ -1,0 +1,23 @@
+import { Module } from '@nestjs/common';
+import { DatabaseService } from './database/database.service';
+import { TaxiGateway } from './realtime/taxi.gateway';
+import { AuthService } from './auth/auth.service';
+import { AuthController } from './auth/auth.controller';
+import { OrdersService } from './orders/orders.service';
+import { OrdersController } from './orders/orders.controller';
+import { DriverController } from './driver/driver.controller';
+import { AdminController } from './admin/admin.controller';
+import { CargoService } from './cargo/cargo.service';
+import { CargoController } from './cargo/cargo.controller';
+
+@Module({
+  providers: [DatabaseService, TaxiGateway, AuthService, OrdersService, CargoService],
+  controllers: [
+    AuthController,
+    OrdersController,
+    DriverController,
+    AdminController,
+    CargoController,
+  ],
+})
+export class AppModule {}

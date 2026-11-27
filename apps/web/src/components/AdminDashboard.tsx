@@ -1,0 +1,794 @@
+import { useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Check,
+  Download,
+  FileText,
+  Map as MapIcon,
+  ShieldAlert,
+  Sliders,
+  Users,
+  X,
+} from 'lucide-react';
+import { Socket } from 'socket.io-client';
+import { apiFetch, formatSum, getToken } from '../lib/api';
+import { TaxiMap } from './TaxiMap';
+
+interface AdminDashboardProps {
+  socket: Socket | null;
+}
+
+export function AdminDashboard({ socket }: AdminDashboardProps) {
+  const [tab, setTab] = useState<
+    'overview' | 'drivers' | 'customers' | 'orders' | 'tariffs' | 'cargo' | 'settings' | 'reports'
+  >('overview');
+  const [dashboard, setDashboard] = useState<any | null>(null);
+  const [drivers, setDrivers] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [complaints, setComplaints] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [orderFilter, setOrderFilter] = useState<string>('');
+  const [tariffs, setTariffs] = useState<any[]>([]);
+  const [cargoOrders, setCargoOrders] = useState<any[]>([]);
+  const [cargoVehicles, setCargoVehicles] = useState<any[]>([]);
+  const [settings, setSettings] = useState<any | null>(null);
+  const [reports, setReports] = useState<any | null>(null);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [newDriver, setNewDriver] = useState({
+    firstName: '',
+    lastName: '',
+    phone: '',
+    password: '123456',
+    passportNumber: '',
+    licenseNumber: '',
+    serviceType: 'passenger' as 'passenger' | 'cargo',
+    brand: 'Chevrolet',
+    model: 'Cobalt',
+    plateNumber: '',
+    color: 'Oq',
+    putOnline: true,
+  });
+
+  async function loadAll() {
+    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg] = await Promise.all([
+      apiFetch('/api/admin/dashboard'),
+      apiFetch('/api/admin/drivers'),
+      apiFetch('/api/admin/customers'),
+      apiFetch('/api/admin/complaints'),
+      apiFetch(`/api/admin/orders${orderFilter ? `?status=${orderFilter}` : ''}`),
+      apiFetch('/api/admin/tariffs'),
+      apiFetch('/api/admin/reports'),
+      apiFetch('/api/admin/logs'),
+      apiFetch('/api/admin/cargo-orders'),
+      apiFetch('/api/admin/cargo-vehicles'),
+      apiFetch('/api/admin/settings'),
+    ]);
+    setDashboard(dash);
+    setDrivers(drv);
+    setCustomers(cust);
+    setComplaints(cmp);
+    setOrders(ord);
+    setTariffs(tar);
+    setReports(rep);
+    setLogs(lg);
+    setCargoOrders(crgOrd);
+    setCargoVehicles(crgVeh);
+    setSettings(cfg);
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, [orderFilter]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const refresh = () => loadAll();
+    socket.on('order:new', refresh);
+    socket.on('order:updated', refresh);
+    socket.on('driver:location', refresh);
+    return () => {
+      socket.off('order:new', refresh);
+      socket.off('order:updated', refresh);
+      socket.off('driver:location', refresh);
+    };
+  }, [socket, orderFilter]);
+
+  async function verifyDriver(driverId: string, status: 'approved' | 'rejected' | 'blocked') {
+    await apiFetch(`/api/admin/drivers/${driverId}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ status }),
+    });
+    loadAll();
+  }
+
+  async function toggleDriverLine(driverId: string, isOnline: boolean) {
+    await apiFetch(`/api/admin/drivers/${driverId}/line`, {
+      method: 'POST',
+      body: JSON.stringify({ isOnline }),
+    });
+    loadAll();
+  }
+
+  async function handleCreateDriver(e: React.FormEvent) {
+    e.preventDefault();
+    await apiFetch('/api/admin/drivers', {
+      method: 'POST',
+      body: JSON.stringify(newDriver),
+    });
+    setNewDriver({
+      ...newDriver,
+      firstName: '',
+      lastName: '',
+      phone: '',
+      passportNumber: '',
+      licenseNumber: '',
+      plateNumber: '',
+    });
+    loadAll();
+  }
+
+  async function blockCustomer(userId: string, blocked: boolean) {
+    await apiFetch(`/api/admin/customers/${userId}/block`, {
+      method: 'POST',
+      body: JSON.stringify({ blocked }),
+    });
+    loadAll();
+  }
+
+  async function cancelOrder(orderId: string) {
+    await apiFetch(`/api/admin/orders/${orderId}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'Administrator bekor qildi' }),
+    });
+    loadAll();
+  }
+
+  async function resolveComplaint(id: string) {
+    await apiFetch(`/api/admin/complaints/${id}/resolve`, { method: 'POST' });
+    loadAll();
+  }
+
+  async function saveTariff(tar: any) {
+    await apiFetch(`/api/admin/tariffs/${tar.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        base_fare: Number(tar.base_fare),
+        per_km_rate: Number(tar.per_km_rate),
+        min_fare: Number(tar.min_fare),
+        free_wait_seconds: Number(tar.free_wait_seconds),
+        wait_rate_per_min: Number(tar.wait_rate_per_min),
+        cancel_fee: Number(tar.cancel_fee),
+      }),
+    });
+    loadAll();
+  }
+
+  async function downloadCsv() {
+    const res = await fetch('/api/admin/reports/export', {
+      headers: { Authorization: `Bearer ${getToken()}` },
+    });
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'yagona-taxi-hisobot.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const kpis = dashboard?.kpis;
+
+  return (
+    <div className="min-h-[calc(100vh-64px)] bg-slate-50 text-slate-800 p-4 md:p-6 space-y-6">
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap gap-2 border-b border-slate-200/70 pb-3">
+        {[
+          { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: MapIcon },
+          { id: 'drivers', label: 'Haydovchilar', icon: Users },
+          { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
+          { id: 'orders', label: 'Buyurtmalar', icon: FileText },
+          { id: 'tariffs', label: 'Tariflar', icon: Sliders },
+          { id: 'cargo', label: 'Yuk xizmati', icon: BarChart3 },
+          { id: 'settings', label: 'Sozlamalar', icon: Sliders },
+          { id: 'reports', label: 'Hisobotlar & Audit', icon: BarChart3 },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id as any)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all duration-200 cursor-pointer border ${
+                tab === item.id
+                  ? 'bg-amber-100 text-amber-900 border-amber-200 shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200/70 hover:bg-slate-100'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'overview' && kpis && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+            {[
+              { label: 'Jami mijozlar', val: kpis.totalCustomers },
+              { label: 'Jami haydovchilar', val: kpis.totalDrivers },
+              { label: 'Onlayn / Offlayn', val: `${kpis.onlineDrivers} / ${kpis.offlineDrivers}` },
+              { label: 'Faol buyurtmalar', val: kpis.activeOrders },
+              { label: 'Bajarilgan / Bekor', val: `${kpis.completedOrders} / ${kpis.cancelledOrders}` },
+              { label: 'Bugungi tushum', val: formatSum(kpis.todayRevenue) },
+              { label: 'Umumiy tushum', val: formatSum(kpis.totalRevenue) },
+            ].map((c) => (
+              <div
+                key={c.label}
+                className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs"
+              >
+                <div className="text-xs text-slate-500">{c.label}</div>
+                <div className="text-lg font-black text-slate-900 mt-1">{c.val}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="h-[440px] rounded-3xl overflow-hidden border border-slate-200/70 shadow-xs">
+            <TaxiMap nearbyDrivers={dashboard.liveDrivers || []} />
+          </div>
+        </div>
+      )}
+
+      {tab === 'drivers' && (
+        <div className="space-y-4">
+          <form
+            onSubmit={handleCreateDriver}
+            className="bg-white border border-slate-200/70 rounded-lg p-4 shadow-xs space-y-3 text-xs"
+          >
+            <div className="font-semibold text-sm text-slate-900">
+              Yangi haydovchi qo‘shish (faqat Admin)
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              <input
+                placeholder="Ism"
+                value={newDriver.firstName}
+                onChange={(e) => setNewDriver({ ...newDriver, firstName: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <input
+                placeholder="Familiya"
+                value={newDriver.lastName}
+                onChange={(e) => setNewDriver({ ...newDriver, lastName: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <input
+                placeholder="Telefon (+99890...)"
+                value={newDriver.phone}
+                onChange={(e) => setNewDriver({ ...newDriver, phone: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <select
+                value={newDriver.serviceType}
+                onChange={(e) =>
+                  setNewDriver({
+                    ...newDriver,
+                    serviceType: e.target.value as 'passenger' | 'cargo',
+                  })
+                }
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              >
+                <option value="passenger">Yo‘lovchi tashish</option>
+                <option value="cargo">Yuk tashish</option>
+              </select>
+              <input
+                placeholder="Marka (Chevrolet)"
+                value={newDriver.brand}
+                onChange={(e) => setNewDriver({ ...newDriver, brand: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <input
+                placeholder="Model (Cobalt)"
+                value={newDriver.model}
+                onChange={(e) => setNewDriver({ ...newDriver, model: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <input
+                placeholder="Davlat raqami (01 A 777 AA)"
+                value={newDriver.plateNumber}
+                onChange={(e) => setNewDriver({ ...newDriver, plateNumber: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+              <input
+                placeholder="Rangi (Oq)"
+                value={newDriver.color}
+                onChange={(e) => setNewDriver({ ...newDriver, color: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                required
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <label className="flex items-center gap-2 cursor-pointer text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={newDriver.putOnline}
+                  onChange={(e) => setNewDriver({ ...newDriver, putOnline: e.target.checked })}
+                />
+                Darhol linyaga chiqarish (Onlayn)
+              </label>
+              <button className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer">
+                Haydovchini qo‘shish
+              </button>
+            </div>
+          </form>
+
+          <div className="bg-white border border-slate-200/70 rounded-lg overflow-x-auto shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200/70">
+                <tr>
+                  <th className="p-3">Haydovchi</th>
+                  <th className="p-3">Xizmat turi</th>
+                  <th className="p-3">Avtomobil</th>
+                  <th className="p-3">Holat / Liniya</th>
+                  <th className="p-3">Amallar</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {drivers.map((d) => (
+                  <tr key={d.id} className="hover:bg-slate-50/70 transition">
+                    <td className="p-3">
+                      <div className="font-semibold text-slate-900">
+                        {d.first_name} {d.last_name}
+                      </div>
+                      <div className="text-slate-500 font-mono">{d.phone}</div>
+                    </td>
+                    <td className="p-3">
+                      <span
+                        className={`px-2 py-0.5 rounded font-medium ${
+                          d.service_type === 'cargo'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                        }`}
+                      >
+                        {d.service_type === 'cargo' ? 'Yuk' : 'Yo‘lovchi'}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      {d.brand} {d.model} ({d.color})
+                      <div className="font-mono text-blue-600 font-medium">{d.plate_number}</div>
+                    </td>
+                    <td className="p-3 space-y-1">
+                      <div>
+                        <span
+                          className={`px-2 py-0.5 rounded font-medium uppercase ${
+                            d.verification_status === 'approved'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : d.verification_status === 'pending'
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          }`}
+                        >
+                          {d.verification_status}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {d.is_online ? 'Linyada (Onlayn)' : 'Linyada emas'}
+                      </div>
+                    </td>
+                    <td className="p-3 flex flex-wrap gap-1.5">
+                      {d.verification_status === 'approved' && (
+                        <button
+                          onClick={() => toggleDriverLine(d.id, !d.is_online)}
+                          className={`px-2.5 py-1.5 rounded-lg font-medium cursor-pointer transition ${
+                            d.is_online
+                              ? 'bg-slate-200 text-slate-700'
+                              : 'bg-blue-600 text-white'
+                          }`}
+                        >
+                          {d.is_online ? 'Linyadan tushirish' : 'Linyaga chiqarish'}
+                        </button>
+                      )}
+                      {d.verification_status !== 'approved' && (
+                        <button
+                          onClick={() => verifyDriver(d.id, 'approved')}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <Check className="h-3.5 w-3.5" /> Tasdiqlash
+                        </button>
+                      )}
+                      {d.verification_status !== 'blocked' && (
+                        <button
+                          onClick={() => verifyDriver(d.id, 'blocked')}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium flex items-center gap-1 cursor-pointer transition"
+                        >
+                          <X className="h-3.5 w-3.5" /> Bloklash
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'customers' && (
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 space-y-3 shadow-xs">
+            <h3 className="font-bold text-sm text-slate-900">Mijozlar</h3>
+            {customers.map((c) => (
+              <div
+                key={c.id}
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs"
+              >
+                <div>
+                  <div className="font-bold text-slate-900">
+                    {c.first_name} {c.last_name}
+                  </div>
+                  <div className="text-slate-500">
+                    {c.phone} • {c.total_orders} buyurtma
+                  </div>
+                </div>
+                <button
+                  onClick={() => blockCustomer(c.user_id, !c.is_blocked)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition ${
+                    c.is_blocked
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-rose-50 text-rose-700 border border-rose-200'
+                  }`}
+                >
+                  {c.is_blocked ? 'Faollashtirish' : 'Bloklash'}
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white border border-slate-200/70 rounded-2xl p-4 space-y-3 shadow-xs">
+            <h3 className="font-bold text-sm text-slate-900">Shikoyatlar</h3>
+            {complaints.map((cmp) => (
+              <div
+                key={cmp.id}
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs space-y-1.5"
+              >
+                <div className="flex justify-between items-center font-bold">
+                  <span className="text-slate-900">{cmp.subject}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full uppercase text-[10px] ${
+                      cmp.status === 'resolved'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                    }`}
+                  >
+                    {cmp.status}
+                  </span>
+                </div>
+                <p className="text-slate-600">{cmp.description}</p>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-slate-500">
+                    {cmp.first_name} {cmp.last_name} ({cmp.phone})
+                  </span>
+                  {cmp.status !== 'resolved' && (
+                    <button
+                      onClick={() => resolveComplaint(cmp.id)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-bold cursor-pointer"
+                    >
+                      Hal qilindi
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'orders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            {[
+              '',
+              'searching',
+              'accepted',
+              'waiting',
+              'in_progress',
+              'completed',
+              'cancelled',
+            ].map((st) => (
+              <button
+                key={st || 'all'}
+                onClick={() => setOrderFilter(st)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer border transition ${
+                  orderFilter === st
+                    ? 'bg-amber-100 text-amber-900 border-amber-200'
+                    : 'bg-white text-slate-600 border-slate-200/70 hover:bg-slate-100'
+                }`}
+              >
+                {st || 'Barchasi'}
+              </button>
+            ))}
+          </div>
+          <div className="bg-white border border-slate-200/70 rounded-2xl overflow-x-auto shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200/70">
+                <tr>
+                  <th className="p-3">ID</th>
+                  <th className="p-3">Yo‘nalish</th>
+                  <th className="p-3">Mijoz / Haydovchi</th>
+                  <th className="p-3">Narx</th>
+                  <th className="p-3">Holat</th>
+                  <th className="p-3">Amal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {orders.map((o) => (
+                  <tr key={o.id} className="hover:bg-slate-50/70 transition">
+                    <td className="p-3 font-mono text-slate-500">{o.id}</td>
+                    <td className="p-3 font-medium text-slate-800">
+                      {o.pickup_address} → {o.dropoff_address}
+                    </td>
+                    <td className="p-3 text-slate-600">
+                      {o.customer_first_name} / {o.driver_first_name || '—'}
+                    </td>
+                    <td className="p-3 font-bold text-blue-600">
+                      {formatSum(o.trip_final_price ?? o.estimated_price)}
+                    </td>
+                    <td className="p-3 uppercase font-bold text-slate-700">{o.status}</td>
+                    <td className="p-3">
+                      {!['completed', 'cancelled'].includes(o.status) && (
+                        <button
+                          onClick={() => cancelOrder(o.id)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold cursor-pointer"
+                        >
+                          Bekor qilish
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'tariffs' && (
+        <div className="grid md:grid-cols-2 gap-4">
+          {tariffs.map((tar, idx) => (
+            <div
+              key={tar.id}
+              className="p-5 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-3"
+            >
+              <div className="font-bold text-base text-blue-600">
+                {tar.name} ({tar.zone})
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                {[
+                  { key: 'base_fare', label: 'Boshlang‘ich narx (so‘m)' },
+                  { key: 'per_km_rate', label: '1 km narxi (so‘m)' },
+                  { key: 'min_fare', label: 'Minimal narx (so‘m)' },
+                  { key: 'free_wait_seconds', label: 'Bepul kutish (soniya)' },
+                  { key: 'wait_rate_per_min', label: 'Kutish narxi (/min)' },
+                  { key: 'cancel_fee', label: 'Bekor qilish to‘lovi' },
+                ].map((f) => (
+                  <div key={f.key}>
+                    <label className="block text-slate-500 mb-1">{f.label}</label>
+                    <input
+                      type="number"
+                      value={tar[f.key]}
+                      onChange={(e) => {
+                        const copy = [...tariffs];
+                        copy[idx] = { ...tar, [f.key]: Number(e.target.value) };
+                        setTariffs(copy);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-900"
+                    />
+                  </div>
+                ))}
+              </div>
+              <button
+                onClick={() => saveTariff(tar)}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer transition"
+              >
+                Tarifni saqlash
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === 'cargo' && (
+        <div className="grid lg:grid-cols-2 gap-6">
+          <div className="bg-white border border-slate-200/70 rounded-lg p-4 space-y-3 shadow-xs">
+            <h3 className="font-semibold text-sm text-slate-900">
+              Yuk buyurtmalari ({cargoOrders.length})
+            </h3>
+            {cargoOrders.map((c) => (
+              <div
+                key={c.id}
+                className="p-3 rounded-lg bg-slate-50 border border-slate-200/70 text-xs space-y-1"
+              >
+                <div className="flex justify-between font-semibold">
+                  <span>
+                    {c.vehicle_name} • {c.cargo_type} ({c.weight_kg} kg)
+                  </span>
+                  <span className="text-blue-600">{formatSum(c.estimated_price)}</span>
+                </div>
+                <div className="text-slate-600">
+                  {c.pickup_address} → {c.dropoff_address}
+                </div>
+                <div className="text-slate-500">
+                  Mijoz: {c.customer_name} • Holat: <b className="uppercase">{c.status}</b>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white border border-slate-200/70 rounded-lg p-4 space-y-3 shadow-xs">
+            <h3 className="font-semibold text-sm text-slate-900">Yuk transportlari tarifi</h3>
+            {cargoVehicles.map((cv) => (
+              <div
+                key={cv.id}
+                className="p-3 rounded-lg bg-slate-50 border border-slate-200/70 text-xs flex justify-between items-center"
+              >
+                <div>
+                  <div className="font-semibold text-slate-900">{cv.name}</div>
+                  <div className="text-slate-500">Sig‘imi: {cv.capacity_kg} kg</div>
+                </div>
+                <div className="text-right font-medium text-blue-600">
+                  {formatSum(cv.base_fare)} + {formatSum(cv.per_km_rate)}/km
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'settings' && settings && (
+        <div className="bg-white border border-slate-200/70 rounded-lg p-5 max-w-2xl space-y-4 shadow-xs text-xs">
+          <h3 className="font-semibold text-sm text-slate-900">
+            Platforma va Bildirishnoma Sozlamalari (TZ 2.0)
+          </h3>
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { key: 'sound_enabled', label: 'Buyurtma ovozi' },
+              { key: 'vibration_enabled', label: 'Vibratsiya' },
+              { key: 'chat_enabled', label: 'Mijoz-Haydovchi Chati' },
+              { key: 'call_enabled', label: 'Yashirin Qo‘ng‘iroq' },
+              { key: 'cargo_enabled', label: 'Yuk tashish xizmati' },
+              { key: 'gps_calc_enabled', label: 'GPS masofa hisoblash' },
+            ].map((item) => (
+              <label
+                key={item.key}
+                className="flex items-center justify-between p-3 rounded-lg bg-slate-50 border border-slate-200/70 cursor-pointer"
+              >
+                <span className="font-medium text-slate-700">{item.label}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(settings[item.key])}
+                  onChange={(e) =>
+                    setSettings({ ...settings, [item.key]: e.target.checked ? 1 : 0 })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-slate-500 mb-1">Takroriy bildirishnoma (soniya)</label>
+              <input
+                type="number"
+                value={settings.repeat_interval_sec}
+                onChange={(e) =>
+                  setSettings({ ...settings, repeat_interval_sec: Number(e.target.value) })
+                }
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-500 mb-1">Yo‘nalish turi</label>
+              <select
+                value={settings.route_mode}
+                onChange={(e) => setSettings({ ...settings, route_mode: e.target.value })}
+                className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              >
+                <option value="alternative">Asosiy + Muqobil</option>
+                <option value="primary">Faqat asosiy</option>
+              </select>
+            </div>
+          </div>
+
+          <button
+            onClick={async () => {
+              const updated = await apiFetch('/api/admin/settings', {
+                method: 'PUT',
+                body: JSON.stringify(settings),
+              });
+              setSettings(updated);
+            }}
+            className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-semibold cursor-pointer"
+          >
+            Sozlamalarni saqlash
+          </button>
+        </div>
+      )}
+
+      {tab === 'reports' && reports && (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm text-slate-900">Kunlik tushum dinamikasi</h3>
+            <button
+              onClick={downloadCsv}
+              className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-2 cursor-pointer transition shadow-xs"
+            >
+              <Download className="h-4 w-4" /> Excel / CSV yuklab olish
+            </button>
+          </div>
+
+          {reports.daily?.length > 0 && (
+            <div className="p-5 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-3">
+              {reports.daily.map((d: any) => {
+                const maxRev = Math.max(...reports.daily.map((x: any) => x.revenue || 1), 1);
+                const pct = Math.max(8, Math.round((d.revenue / maxRev) * 100));
+                return (
+                  <div key={d.period} className="space-y-1 text-xs">
+                    <div className="flex justify-between font-semibold text-slate-700">
+                      <span>
+                        {d.period} ({d.trips} safar)
+                      </span>
+                      <span className="text-blue-600 font-bold">{formatSum(d.revenue)}</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-blue-500 transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="grid md:grid-cols-2 gap-4">
+            <div className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-2">
+              <h4 className="font-bold text-sm text-slate-900">Eng faol haydovchilar</h4>
+              {reports.topDrivers.map((d: any) => (
+                <div
+                  key={d.id}
+                  className="flex justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100"
+                >
+                  <span className="font-medium text-slate-700">
+                    {d.first_name} {d.last_name} ({d.total_trips} safar)
+                  </span>
+                  <span className="font-bold text-emerald-600">
+                    {formatSum(d.total_earnings)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs space-y-2">
+              <h4 className="font-bold text-sm text-slate-900">Administrator Audit Jurnali</h4>
+              {logs.slice(0, 8).map((l: any) => (
+                <div
+                  key={l.id}
+                  className="flex justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100"
+                >
+                  <span className="text-slate-700">
+                    <b>{l.action}</b> • {l.target_type}:{l.target_id}
+                  </span>
+                  <span className="text-slate-500">{l.first_name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

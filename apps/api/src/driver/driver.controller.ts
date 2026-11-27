@@ -1,0 +1,118 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Inject,
+  Post,
+  Put,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { AuthGuard, JwtPayload, Roles, RolesGuard } from '../common/auth.guard';
+import { DatabaseService } from '../database/database.service';
+import { TaxiGateway } from '../realtime/taxi.gateway';
+
+@Controller('api/driver')
+@UseGuards(AuthGuard, RolesGuard)
+@Roles('driver')
+export class DriverController {
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(TaxiGateway) private readonly gateway: TaxiGateway,
+  ) {}
+
+  @Get('stats')
+  getStats(@Req() req: { user: JwtPayload }) {
+    const driver = this.database.db
+      .prepare(
+        `SELECT d.*, v.brand, v.model, v.plate_number, v.color, dl.lat, dl.lng, dl.heading
+         FROM drivers d
+         LEFT JOIN vehicles v ON v.driver_id = d.id
+         LEFT JOIN driver_locations dl ON dl.driver_id = d.id
+         WHERE d.user_id = ?`,
+      )
+      .get(req.user.sub) as any;
+
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+    return driver;
+  }
+
+  @Post('toggle-online')
+  toggleOnline() {
+    throw new ForbiddenException(
+      "Haydovchini linyaga chiqarish va tushirish faqat administrator tomonidan boshqariladi",
+    );
+  }
+
+  @Put('vehicle')
+  updateVehicle(
+    @Req() req: { user: JwtPayload },
+    @Body()
+    body: { brand: string; model: string; plate_number: string; color: string },
+  ) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(req.user.sub) as any;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+
+    this.database.db
+      .prepare(
+        `UPDATE vehicles SET brand = ?, model = ?, plate_number = ?, color = ? WHERE driver_id = ?`,
+      )
+      .run(
+        body.brand?.trim(),
+        body.model?.trim(),
+        body.plate_number?.trim(),
+        body.color?.trim(),
+        driver.id,
+      );
+
+    return this.getStats(req);
+  }
+
+  @Post('location')
+  updateLocation(
+    @Req() req: { user: JwtPayload },
+    @Body() body: { lat: number; lng: number; heading?: number; accuracy?: number },
+  ) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(req.user.sub) as any;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+
+    this.database.db
+      .prepare(
+        `INSERT INTO driver_locations (driver_id, lat, lng, heading, accuracy, updated_at)
+         VALUES (?, ?, ?, ?, ?, datetime('now'))
+         ON CONFLICT(driver_id) DO UPDATE SET
+           lat = excluded.lat,
+           lng = excluded.lng,
+           heading = excluded.heading,
+           accuracy = excluded.accuracy,
+           updated_at = datetime('now')`,
+      )
+      .run(driver.id, body.lat, body.lng, body.heading ?? 0, body.accuracy ?? 10);
+
+    const activeOrder = this.database.db
+      .prepare(
+        `SELECT o.id, c.user_id as customer_user_id
+         FROM orders o
+         JOIN customers c ON c.id = o.customer_id
+         WHERE o.driver_id = ? AND o.status IN ('accepted', 'arriving', 'arrived', 'waiting', 'in_progress')
+         LIMIT 1`,
+      )
+      .get(driver.id) as { id: string; customer_user_id: string } | undefined;
+
+    this.gateway.emitDriverLocation({
+      driverId: driver.id,
+      lat: body.lat,
+      lng: body.lng,
+      heading: body.heading ?? 0,
+      orderId: activeOrder?.id || null,
+      customerUserId: activeOrder?.customer_user_id || null,
+    });
+
+    return { ok: true };
+  }
+}

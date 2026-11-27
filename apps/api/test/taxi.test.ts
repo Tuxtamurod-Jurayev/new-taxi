@@ -1,0 +1,263 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseService } from '../src/database/database.service';
+import { AuthService, normalizePhone } from '../src/auth/auth.service';
+import { OrdersService } from '../src/orders/orders.service';
+import { CargoService } from '../src/cargo/cargo.service';
+import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
+
+function createMockGateway() {
+  return {
+    emitNewOrderToDrivers: () => {},
+    emitOrderClosedToDrivers: () => {},
+    emitOrderUpdated: () => {},
+    emitDriverLocation: () => {},
+    emitTripMeter: () => {},
+    emitChatMessage: () => {},
+    emitCallIncoming: () => {},
+    emitCargoNew: () => {},
+    emitCargoClosed: () => {},
+    emitCargoUpdated: () => {},
+  } as any;
+}
+
+describe('Yagona Taxi Core Business Logic', () => {
+  let dbService: DatabaseService;
+  let ordersService: OrdersService;
+
+  beforeEach(() => {
+    dbService = new DatabaseService();
+    dbService.init(':memory:');
+    ordersService = new OrdersService(dbService, createMockGateway());
+  });
+
+  it('calculates tiered fare accurately (2km=5000, +1400/km Standart; Komfort >= +1000; idle wait)', () => {
+    const standart: TariffSnapshot = {
+      id: 'tar_standard',
+      name: 'Standart',
+      zone: 'Toshkent',
+      base_fare: 5000,
+      included_km: 2,
+      per_km_rate: 1400,
+      min_fare: 5000,
+      free_wait_seconds: 60,
+      wait_rate_per_min: 500,
+      idle_wait_rate_per_min: 800,
+      cancel_fee: 0,
+    };
+    const komfort: TariffSnapshot = {
+      id: 'tar_comfort',
+      name: 'Komfort',
+      zone: 'Toshkent',
+      base_fare: 6000,
+      included_km: 2,
+      per_km_rate: 2400,
+      min_fare: 6000,
+      free_wait_seconds: 60,
+      wait_rate_per_min: 1500,
+      idle_wait_rate_per_min: 1800,
+      cancel_fee: 3000,
+    };
+    assert.equal(calculateFare(standart, 2, 45), 5000);
+    assert.equal(calculateFare(standart, 5, 45), 9200);
+    assert.equal(calculateFare(komfort, 2, 45), 6000);
+    assert.equal(calculateFare(komfort, 5, 45), 13200);
+
+    const idle = computeIdleWaitCharge(standart, 150); // 150s - 30s = 120s = 2 min * 800 = 1600
+    assert.equal(idle.idleMinutes, 2);
+    assert.equal(idle.idleFee, 1600);
+  });
+
+  it('filters low accuracy, duplicate, and teleport GPS jumps', () => {
+    const p1 = { lat: 41.3111, lng: 69.2797, accuracy: 10, recordedAt: '2026-11-27T10:00:00Z' };
+
+    const lowAcc = evaluateGpsPoint(p1, {
+      lat: 41.312,
+      lng: 69.28,
+      accuracy: 80,
+      recordedAt: '2026-11-27T10:00:10Z',
+    });
+    assert.equal(lowAcc.accepted, false);
+    assert.equal(lowAcc.reason, 'low_accuracy');
+
+    const dup = evaluateGpsPoint(p1, {
+      lat: 41.311101,
+      lng: 69.279701,
+      accuracy: 5,
+      recordedAt: '2026-11-27T10:00:05Z',
+    });
+    assert.equal(dup.accepted, false);
+    assert.equal(dup.reason, 'duplicate_or_jitter');
+
+    const teleport = evaluateGpsPoint(p1, {
+      lat: 41.4,
+      lng: 69.4,
+      accuracy: 10,
+      recordedAt: '2026-11-27T10:00:02Z',
+    });
+    assert.equal(teleport.accepted, false);
+    assert.equal(teleport.reason, 'unrealistic_jump');
+
+    const valid = evaluateGpsPoint(p1, {
+      lat: 41.313,
+      lng: 69.281,
+      accuracy: 8,
+      recordedAt: '2026-11-27T10:00:25Z',
+    });
+    assert.equal(valid.accepted, true);
+    assert.ok(valid.deltaKm > 0.2);
+  });
+
+  it('prevents double-acceptance when 2 drivers accept concurrently (atomic lock)', async () => {
+    const order = await ordersService.createOrder('usr_cust_1', {
+      pickupAddress: 'Amir Temur',
+      dropoffAddress: 'Chorsu',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+    });
+
+    const first = ordersService.acceptOrder(order.id, 'usr_drv_1');
+    assert.equal(first.status, 'accepted');
+    assert.equal(first.driver_id, 'drv_1');
+
+    assert.throws(
+      () => ordersService.acceptOrder(order.id, 'usr_drv_2'),
+      /allaqachon boshqa haydovchi/,
+    );
+  });
+
+  it('runs full lifecycle: approach is free, taximeter starts on in_progress, offline GPS syncs', async () => {
+    const order = await ordersService.createOrder('usr_cust_1', {
+      pickupAddress: 'Tashkent City',
+      dropoffAddress: 'Aeroport',
+      pickupLat: 41.3168,
+      pickupLng: 69.2485,
+      dropoffLat: 41.2579,
+      dropoffLng: 69.2812,
+    });
+
+    ordersService.acceptOrder(order.id, 'usr_drv_1');
+    const waiting = ordersService.transitionStatus(order.id, 'usr_drv_1', 'driver', 'arrived');
+    assert.equal(waiting.status, 'waiting');
+    assert.ok(waiting.free_wait_ends_at);
+
+    const started = ordersService.transitionStatus(
+      order.id,
+      'usr_drv_1',
+      'driver',
+      'in_progress',
+      { lat: 41.3168, lng: 69.2485 },
+    );
+    assert.equal(started.status, 'in_progress');
+    assert.equal(started.trip_distance_km, 0);
+
+    const syncRes = ordersService.syncTripLocations(started.trip_id, 'usr_drv_1', [
+      { lat: 41.314, lng: 69.251, accuracy: 8, recordedAt: new Date(Date.now() + 20000).toISOString() },
+      { lat: 41.311, lng: 69.254, accuracy: 8, recordedAt: new Date(Date.now() + 45000).toISOString() },
+      { lat: 42.0, lng: 70.0, accuracy: 8, recordedAt: new Date(Date.now() + 47000).toISOString() },
+    ]);
+
+    assert.equal(syncRes.acceptedCount, 2);
+    assert.equal(syncRes.rejectedCount, 1);
+    assert.ok(syncRes.distanceKm > 0.5);
+    assert.ok(syncRes.currentPrice >= 5000);
+
+    const completed = ordersService.transitionStatus(
+      order.id,
+      'usr_drv_1',
+      'driver',
+      'completed',
+    );
+    assert.equal(completed.status, 'completed');
+    assert.equal(completed.payment_status, 'pending');
+  });
+
+  it('normalizes phone formats and authenticates via OTP and password', () => {
+    assert.equal(normalizePhone('901000002'), '+998901000002');
+    assert.equal(normalizePhone('998 90 100 00 02'), '+998901000002');
+    assert.equal(normalizePhone('+998901000002'), '+998901000002');
+
+    const authService = new AuthService(dbService);
+    const pwdLogin = authService.loginWithPassword('901000002', '123456');
+    assert.equal(pwdLogin.activeRole, 'customer');
+    assert.ok(pwdLogin.token);
+
+    const otpReq = authService.requestOtp('90 555 44 33');
+    assert.equal(otpReq.phone, '+998905554433');
+    const otpVerify = authService.verifyOtp({
+      phone: '+998905554433',
+      code: otpReq.devCode,
+      firstName: 'Test',
+      lastName: 'User',
+    });
+    assert.equal(otpVerify.activeRole, 'customer');
+    assert.ok(otpVerify.token);
+  });
+
+  it('TZ 2.0: computes paid waiting (5 min * 500 = 2500), open_trip, chat/call, and cargo flow', async () => {
+    // 1. Paid waiting formula: 60s free + 300s (5 min) = 2500 so'm
+    const wait = computeWaitingCharge(
+      { free_wait_seconds: 60, wait_rate_per_min: 500 },
+      360,
+    );
+    assert.equal(wait.paidMinutes, 5);
+    assert.equal(wait.waitingFee, 2500);
+
+    // 2. Open trip (no destination) + chat + masked call
+    const openOrder = await ordersService.createOrder('usr_cust_1', {
+      pickupAddress: 'Chilonzor',
+      pickupLat: 41.2747,
+      pickupLng: 69.2044,
+      destinationType: 'open_trip',
+    });
+    assert.equal(openOrder.destination_type, 'open_trip');
+    ordersService.acceptOrder(openOrder.id, 'usr_drv_1');
+    ordersService.transitionStatus(openOrder.id, 'usr_drv_1', 'driver', 'arrived');
+
+    const msg = ordersService.sendChatMessage(
+      openOrder.id,
+      'usr_cust_1',
+      'customer',
+      'Chiqyapman',
+    ) as any;
+    assert.equal(msg.message, 'Chiqyapman');
+
+    const call = ordersService.initiateMaskedCall(openOrder.id, 'usr_cust_1');
+    assert.equal(call.ok, true);
+
+    // 3. Cargo flow & service_type isolation
+    const cargoService = new CargoService(dbService, createMockGateway());
+    const cargo = cargoService.createCargoOrder('usr_cust_1', {
+      vehicleTypeId: 'cveh_damas',
+      cargoType: 'Mebel',
+      weightKg: 250,
+      receiverName: 'Ali',
+      receiverPhone: '+998901112233',
+      pickupAddress: 'Chorsu',
+      dropoffAddress: 'Sergeli',
+      pickupLat: 41.3265,
+      pickupLng: 69.2345,
+      dropoffLat: 41.2245,
+      dropoffLng: 69.2215,
+    }) as any;
+    assert.equal(cargo.status, 'searching');
+    // Passenger driver usr_drv_1 cannot accept cargo order
+    assert.throws(
+      () => cargoService.acceptCargo(cargo.id, 'usr_drv_1'),
+      /yuk buyurtmasini ola olmaydi/,
+    );
+    // Switch drv_1 to cargo to test delivery
+    dbService.db.prepare(`UPDATE drivers SET service_type = 'cargo' WHERE user_id = 'usr_drv_1'`).run();
+    const acceptedCargo = cargoService.acceptCargo(cargo.id, 'usr_drv_1') as any;
+    assert.equal(acceptedCargo.status, 'accepted');
+    const delivered = cargoService.updateCargoStatus(
+      cargo.id,
+      'usr_drv_1',
+      'delivered',
+      cargo.delivery_otp,
+    ) as any;
+    assert.equal(delivered.status, 'delivered');
+  });
+});

@@ -1,0 +1,1074 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DatabaseService, uid } from '../database/database.service';
+import {
+  calculateFare,
+  computeIdleWaitCharge,
+  computeWaitingCharge,
+  estimateRoadDistanceKm,
+  evaluateGpsPoint,
+  fetchRoadRoutes,
+  haversineKm,
+  TariffSnapshot,
+} from '../common/geo';
+import { TaxiGateway } from '../realtime/taxi.gateway';
+
+export type OrderStatus =
+  | 'searching'
+  | 'accepted'
+  | 'arriving'
+  | 'arrived'
+  | 'waiting'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+
+const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  searching: ['accepted', 'cancelled'],
+  accepted: ['arriving', 'arrived', 'cancelled'],
+  arriving: ['arrived', 'cancelled'],
+  arrived: ['waiting', 'in_progress', 'cancelled'],
+  waiting: ['in_progress', 'cancelled'],
+  in_progress: ['completed', 'cancelled'],
+  completed: [],
+  cancelled: [],
+};
+
+@Injectable()
+export class OrdersService {
+  constructor(
+    @Inject(DatabaseService) private readonly database: DatabaseService,
+    @Inject(TaxiGateway) private readonly gateway: TaxiGateway,
+  ) {}
+
+  getActiveTariffs() {
+    return this.database.db
+      .prepare(`SELECT * FROM tariffs WHERE is_active = 1 ORDER BY base_fare ASC`)
+      .all();
+  }
+
+  getNearbyDrivers(lat?: number, lng?: number) {
+    const drivers = this.database.db
+      .prepare(
+        `SELECT d.id as driver_id, d.rating, dl.lat, dl.lng, dl.heading,
+                v.brand, v.model, v.plate_number, v.color,
+                u.first_name as driver_name
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id
+         JOIN driver_locations dl ON dl.driver_id = d.id
+         LEFT JOIN vehicles v ON v.driver_id = d.id
+         WHERE d.is_online = 1 AND d.is_busy = 0 AND d.verification_status = 'approved' AND d.service_type = 'passenger'`,
+      )
+      .all() as any[];
+
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      return drivers
+        .map((d) => {
+          const distanceKm = Number(
+            haversineKm(lat as number, lng as number, d.lat, d.lng).toFixed(2),
+          );
+          const etaMinutes = Math.max(1, Math.round(distanceKm * 2.5));
+          return { ...d, distanceKm, etaMinutes };
+        })
+        .sort((a, b) => a.distanceKm - b.distanceKm);
+    }
+
+    return drivers;
+  }
+
+  async estimateFare(body: {
+    pickupLat: number;
+    pickupLng: number;
+    dropoffLat: number;
+    dropoffLng: number;
+    tariffId?: string;
+  }) {
+    const tariff = (this.database.db
+      .prepare(`SELECT * FROM tariffs WHERE id = ? AND is_active = 1`)
+      .get(body.tariffId || 'tar_standard') ||
+      this.database.db
+        .prepare(`SELECT * FROM tariffs WHERE is_active = 1 LIMIT 1`)
+        .get()) as TariffSnapshot | undefined;
+
+    if (!tariff) throw new NotFoundException('Faol tarif topilmadi');
+
+    const roadRoutes = await fetchRoadRoutes(
+      body.pickupLat,
+      body.pickupLng,
+      body.dropoffLat,
+      body.dropoffLng,
+    );
+
+    const routes = roadRoutes.map((r) => ({
+      ...r,
+      estimatedPrice: calculateFare(tariff, r.distanceKm, 0),
+    }));
+
+    return {
+      tariff,
+      distanceKm: routes[0].distanceKm,
+      durationMin: routes[0].durationMin,
+      estimatedPrice: routes[0].estimatedPrice,
+      routes,
+    };
+  }
+
+  getOrderDetails(orderId: string) {
+    const order = this.database.db
+      .prepare(
+        `SELECT o.*,
+                cu.id as customer_user_id, cu.first_name as customer_first_name, cu.last_name as customer_last_name, cu.phone as customer_phone, c.rating as customer_rating,
+                du.id as driver_user_id, du.first_name as driver_first_name, du.last_name as driver_last_name, du.phone as driver_phone, d.rating as driver_rating,
+                v.brand as vehicle_brand, v.model as vehicle_model, v.plate_number as vehicle_plate, v.color as vehicle_color,
+                dl.lat as driver_lat, dl.lng as driver_lng, dl.heading as driver_heading,
+                t.id as trip_id, t.distance_km as trip_distance_km, t.duration_seconds as trip_duration_seconds, t.final_price as trip_final_price, t.started_at as trip_started_at, t.ended_at as trip_ended_at,
+                p.status as payment_status, p.amount as payment_amount, p.method as payment_method_actual,
+                r.score as rating_score, r.comment as rating_comment
+         FROM orders o
+         JOIN customers c ON c.id = o.customer_id
+         JOIN users cu ON cu.id = c.user_id
+         LEFT JOIN drivers d ON d.id = o.driver_id
+         LEFT JOIN users du ON du.id = d.user_id
+         LEFT JOIN vehicles v ON v.driver_id = d.id
+         LEFT JOIN driver_locations dl ON dl.driver_id = d.id
+         LEFT JOIN trips t ON t.order_id = o.id
+         LEFT JOIN payments p ON p.order_id = o.id
+         LEFT JOIN ratings r ON r.order_id = o.id
+         WHERE o.id = ?`,
+      )
+      .get(orderId) as any;
+
+    if (!order) throw new NotFoundException('Buyurtma topilmadi');
+    order.tariff_snapshot = JSON.parse(order.tariff_snapshot);
+    if (order.selected_route_geometry) {
+      try {
+        order.selected_route_geometry = JSON.parse(order.selected_route_geometry);
+      } catch {
+        order.selected_route_geometry = null;
+      }
+    }
+    order.history = this.database.db
+      .prepare(
+        `SELECT * FROM order_status_history WHERE order_id = ? ORDER BY created_at ASC`,
+      )
+      .all(orderId);
+
+    const waitSession = this.database.db
+      .prepare(`SELECT * FROM waiting_sessions WHERE order_id = ?`)
+      .get(orderId) as any;
+
+    if (waitSession) {
+      if (!waitSession.ended_at && ['arrived', 'waiting'].includes(order.status)) {
+        const elapsedSec = Math.max(
+          0,
+          Math.floor((Date.now() - Date.parse(waitSession.arrived_at)) / 1000),
+        );
+        const calc = computeWaitingCharge(
+          {
+            free_wait_seconds: waitSession.free_wait_seconds,
+            wait_rate_per_min: waitSession.wait_rate_per_min,
+          },
+          elapsedSec,
+        );
+        order.waiting_info = {
+          arrived_at: waitSession.arrived_at,
+          free_wait_seconds: waitSession.free_wait_seconds,
+          wait_rate_per_min: waitSession.wait_rate_per_min,
+          elapsed_seconds: elapsedSec,
+          free_remaining_seconds: Math.max(0, waitSession.free_wait_seconds - elapsedSec),
+          paid_minutes: calc.paidMinutes,
+          current_waiting_charge: calc.waitingFee,
+        };
+      } else {
+        order.waiting_info = {
+          arrived_at: waitSession.arrived_at,
+          free_wait_seconds: waitSession.free_wait_seconds,
+          wait_rate_per_min: waitSession.wait_rate_per_min,
+          elapsed_seconds: 0,
+          free_remaining_seconds: 0,
+          paid_minutes: waitSession.paid_minutes,
+          current_waiting_charge: waitSession.total_charge,
+        };
+      }
+    }
+    if (order.status === 'in_progress' && order.trip_id) {
+      const tripRow = this.database.db
+        .prepare(`SELECT * FROM trips WHERE id = ?`)
+        .get(order.trip_id) as any;
+      if (tripRow) {
+        const lastMoved = tripRow.last_moved_at || tripRow.started_at;
+        const currentStopSec = Math.max(
+          0,
+          Math.floor((Date.now() - Date.parse(lastMoved)) / 1000),
+        );
+        const totalIdleSec = Number(tripRow.idle_wait_seconds || 0) + currentStopSec;
+        const idleCalc = computeIdleWaitCharge(order.tariff_snapshot, totalIdleSec);
+        order.trip_idle_minutes = idleCalc.idleMinutes;
+        order.trip_idle_charge = idleCalc.idleFee;
+        order.trip_final_price = calculateFare(
+          order.tariff_snapshot,
+          Number(tripRow.distance_km),
+          Number(tripRow.waiting_seconds),
+          totalIdleSec,
+        );
+      }
+    }
+    return order;
+  }
+
+  async createOrder(
+    userId: string,
+    body: {
+      pickupAddress: string;
+      dropoffAddress?: string;
+      pickupLat: number;
+      pickupLng: number;
+      dropoffLat?: number;
+      dropoffLng?: number;
+      destinationType?: 'standard' | 'open_trip';
+      routeGeometry?: [number, number][];
+      tariffId?: string;
+      paymentMethod?: 'cash' | 'card';
+    },
+  ) {
+    let customer = this.database.db
+      .prepare(`SELECT * FROM customers WHERE user_id = ?`)
+      .get(userId) as any;
+
+    if (!customer) {
+      const custId = uid('cust');
+      this.database.db
+        .prepare(`INSERT INTO customers (id, user_id) VALUES (?, ?)`)
+        .run(custId, userId);
+      customer = this.database.db
+        .prepare(`SELECT * FROM customers WHERE id = ?`)
+        .get(custId);
+    }
+
+    const activeExisting = this.database.db
+      .prepare(
+        `SELECT id FROM orders WHERE customer_id = ? AND status NOT IN ('completed', 'cancelled')`,
+      )
+      .get(customer.id);
+    if (activeExisting) {
+      throw new ConflictException('Sizda hozirda faol buyurtma mavjud');
+    }
+
+    const isOpenTrip = body.destinationType === 'open_trip';
+    const tariff = (this.database.db
+      .prepare(`SELECT * FROM tariffs WHERE id = ? AND is_active = 1`)
+      .get(body.tariffId || 'tar_standard') ||
+      this.database.db
+        .prepare(`SELECT * FROM tariffs WHERE is_active = 1 LIMIT 1`)
+        .get()) as TariffSnapshot | undefined;
+    if (!tariff) throw new NotFoundException('Faol tarif topilmadi');
+
+    let distanceKm = 0;
+    let estimatedPrice = tariff.base_fare;
+    let dropoffAddress = body.dropoffAddress || 'Erkin yo‘nalish (GPS taksometr)';
+    let dropoffLat = body.dropoffLat ?? body.pickupLat;
+    let dropoffLng = body.dropoffLng ?? body.pickupLng;
+    let routeGeomJson: string | null = null;
+
+    if (!isOpenTrip) {
+      const estimate = await this.estimateFare({
+        pickupLat: body.pickupLat,
+        pickupLng: body.pickupLng,
+        dropoffLat,
+        dropoffLng,
+        tariffId: tariff.id,
+      });
+      distanceKm = estimate.distanceKm;
+      estimatedPrice = estimate.estimatedPrice;
+      const geom = body.routeGeometry || estimate.routes[0]?.geometry || null;
+      if (geom) {
+        routeGeomJson = JSON.stringify(geom);
+      }
+    }
+
+    const orderId = uid('ord');
+    const tariffSnapJson = JSON.stringify(tariff);
+
+    this.database.db
+      .prepare(
+        `INSERT INTO orders (
+          id, customer_id, tariff_id, tariff_snapshot,
+          pickup_address, dropoff_address,
+          pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+          estimated_distance_km, estimated_price, destination_type, selected_route_geometry,
+          payment_method, status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching')`,
+      )
+      .run(
+        orderId,
+        customer.id,
+        tariff.id,
+        tariffSnapJson,
+        body.pickupAddress,
+        dropoffAddress,
+        body.pickupLat,
+        body.pickupLng,
+        dropoffLat,
+        dropoffLng,
+        distanceKm,
+        estimatedPrice,
+        isOpenTrip ? 'open_trip' : 'standard',
+        routeGeomJson,
+        body.paymentMethod || 'cash',
+      );
+
+    if (!isOpenTrip && routeGeomJson) {
+      this.database.db
+        .prepare(
+          `INSERT INTO route_history (id, order_id, route_type, distance_km, duration_min, geometry)
+           VALUES (?, ?, 'primary', ?, ?, ?)`,
+        )
+        .run(
+          uid('rt'),
+          orderId,
+          distanceKm,
+          Math.max(1, Math.round(distanceKm * 2.4)),
+          routeGeomJson,
+        );
+    }
+
+    this.database.db
+      .prepare(
+        `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+         VALUES (?, ?, NULL, 'searching', ?, ?)`,
+      )
+      .run(
+        uid('osh'),
+        orderId,
+        userId,
+        isOpenTrip ? 'Manzilsiz (open_trip) buyurtma yaratildi' : 'Buyurtma yaratildi',
+      );
+
+    this.database.db
+      .prepare(`UPDATE customers SET total_orders = total_orders + 1 WHERE id = ?`)
+      .run(customer.id);
+
+    const fullOrder = this.getOrderDetails(orderId);
+    this.gateway.emitNewOrderToDrivers(fullOrder);
+    return fullOrder;
+  }
+
+  getAvailableOrders(userId: string) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(userId) as any;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+    if (driver.verification_status !== 'approved' || driver.service_type !== 'passenger') {
+      return [];
+    }
+
+    const rows = this.database.db
+      .prepare(
+        `SELECT o.*, cu.first_name as customer_first_name, cu.last_name as customer_last_name, c.rating as customer_rating
+         FROM orders o
+         JOIN customers c ON c.id = o.customer_id
+         JOIN users cu ON cu.id = c.user_id
+         WHERE o.status = 'searching' AND o.driver_id IS NULL
+         ORDER BY o.created_at DESC`,
+      )
+      .all() as any[];
+
+    return rows.map((r) => ({ ...r, tariff_snapshot: JSON.parse(r.tariff_snapshot) }));
+  }
+
+  getMyOrders(userId: string, role: 'customer' | 'driver') {
+    if (role === 'driver') {
+      const driver = this.database.db
+        .prepare(`SELECT id FROM drivers WHERE user_id = ?`)
+        .get(userId) as { id: string } | undefined;
+      if (!driver) return [];
+      const rows = this.database.db
+        .prepare(
+          `SELECT id FROM orders WHERE driver_id = ? ORDER BY created_at DESC LIMIT 30`,
+        )
+        .all(driver.id) as Array<{ id: string }>;
+      return rows.map((r) => this.getOrderDetails(r.id));
+    } else {
+      const customer = this.database.db
+        .prepare(`SELECT id FROM customers WHERE user_id = ?`)
+        .get(userId) as { id: string } | undefined;
+      if (!customer) return [];
+      const rows = this.database.db
+        .prepare(
+          `SELECT id FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 30`,
+        )
+        .all(customer.id) as Array<{ id: string }>;
+      return rows.map((r) => this.getOrderDetails(r.id));
+    }
+  }
+
+  /**
+   * ATOMIC ORDER ACCEPTANCE (Section 4.3 & 17.1)
+   * Even if 20 drivers click "Accept" simultaneously, SQLite's serialized write transaction
+   * with `WHERE id = ? AND status = 'searching' AND driver_id IS NULL` guarantees
+   * that strictly ONE driver wins the order.
+   */
+  acceptOrder(orderId: string, userId: string) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(userId) as any;
+
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+    if (driver.service_type !== 'passenger') {
+      throw new ForbiddenException("Yuk haydovchisi yo'lovchi buyurtmasini qabul qila olmaydi");
+    }
+    if (driver.verification_status !== 'approved') {
+      throw new ForbiddenException('Hujjatlaringiz hali administrator tomonidan tasdiqlanmagan');
+    }
+    if (!driver.is_online) {
+      throw new BadRequestException("Buyurtma qabul qilish uchun 'Onlayn' holatiga o'ting");
+    }
+    if (driver.is_busy) {
+      throw new ConflictException('Sizda hozirda faol buyurtma mavjud');
+    }
+
+    const db = this.database.db;
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = db
+        .prepare(
+          `UPDATE orders
+           SET driver_id = ?, status = 'accepted', updated_at = datetime('now')
+           WHERE id = ? AND status = 'searching' AND driver_id IS NULL`,
+        )
+        .run(driver.id, orderId);
+
+      if (result.changes === 0) {
+        db.exec('ROLLBACK;');
+        throw new ConflictException(
+          'Bu buyurtma allaqachon boshqa haydovchi tomonidan qabul qilingan',
+        );
+      }
+
+      db.prepare(`UPDATE drivers SET is_busy = 1 WHERE id = ?`).run(driver.id);
+
+      db.prepare(
+        `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+         VALUES (?, ?, 'searching', 'accepted', ?, 'Haydovchi buyurtmani qabul qildi')`,
+      ).run(uid('osh'), orderId, userId);
+
+      db.exec('COMMIT;');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // already rolled back
+      }
+      throw err;
+    }
+
+    const fullOrder = this.getOrderDetails(orderId);
+    this.gateway.emitOrderClosedToDrivers(orderId, driver.id);
+    this.gateway.emitOrderUpdated(fullOrder);
+    return fullOrder;
+  }
+
+  /**
+   * Server-enforced order status state machine (Section 7).
+   */
+  transitionStatus(
+    orderId: string,
+    userId: string,
+    role: 'customer' | 'driver' | 'admin',
+    targetStatus: OrderStatus,
+    coords?: { lat?: number; lng?: number; reason?: string },
+  ) {
+    const order = this.database.db
+      .prepare(`SELECT * FROM orders WHERE id = ?`)
+      .get(orderId) as any;
+    if (!order) throw new NotFoundException('Buyurtma topilmadi');
+
+    const currentStatus = order.status as OrderStatus;
+    if (!ALLOWED_TRANSITIONS[currentStatus]?.includes(targetStatus)) {
+      throw new BadRequestException(
+        `'${currentStatus}' holatidan '${targetStatus}' holatiga o'tib bo'lmaydi`,
+      );
+    }
+
+    if (role === 'customer' && targetStatus !== 'cancelled') {
+      throw new ForbiddenException('Mijoz faqat buyurtmani bekor qila oladi');
+    }
+
+    if (role === 'driver') {
+      const driver = this.database.db
+        .prepare(`SELECT id FROM drivers WHERE user_id = ?`)
+        .get(userId) as { id: string } | undefined;
+      if (!driver || driver.id !== order.driver_id) {
+        throw new ForbiddenException('Bu buyurtma sizga biriktirilmagan');
+      }
+    }
+
+    const tariff: TariffSnapshot = JSON.parse(order.tariff_snapshot);
+    const nowIso = new Date().toISOString();
+
+    if (targetStatus === 'arrived') {
+      const freeWaitEnds = new Date(
+        Date.now() + tariff.free_wait_seconds * 1000,
+      ).toISOString();
+      this.database.db
+        .prepare(
+          `UPDATE orders SET status = 'waiting', arrived_at = ?, free_wait_ends_at = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .run(nowIso, freeWaitEnds, orderId);
+
+      this.database.db
+        .prepare(
+          `INSERT OR IGNORE INTO waiting_sessions (id, order_id, arrived_at, free_wait_seconds, wait_rate_per_min)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(
+          uid('ws'),
+          orderId,
+          nowIso,
+          tariff.free_wait_seconds,
+          tariff.wait_rate_per_min,
+        );
+
+      const custRow = this.database.db
+        .prepare(`SELECT user_id FROM customers WHERE id = ?`)
+        .get(order.customer_id) as { user_id: string } | undefined;
+      if (custRow) {
+        this.database.db
+          .prepare(
+            `INSERT INTO notification_logs (id, user_id, order_id, channel, title, body)
+             VALUES (?, ?, ?, 'push', 'Haydovchingiz manzilga yetib keldi', '60 soniya bepul kutish boshlandi')`,
+          )
+          .run(uid('nlog'), custRow.user_id, orderId);
+      }
+
+      this.database.db
+        .prepare(
+          `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+           VALUES (?, ?, ?, 'arrived', ?, 'Haydovchi yetib keldi'),
+                  (?, ?, 'arrived', 'waiting', ?, '60 soniya bepul kutish boshlandi')`,
+        )
+        .run(uid('osh'), orderId, currentStatus, userId, uid('osh'), orderId, userId);
+    } else if (targetStatus === 'in_progress') {
+      const startLat = coords?.lat ?? order.pickup_lat;
+      const startLng = coords?.lng ?? order.pickup_lng;
+      const waitingSeconds = order.arrived_at
+        ? Math.max(0, Math.floor((Date.now() - Date.parse(order.arrived_at)) / 1000))
+        : 0;
+
+      const waitCalc = computeWaitingCharge(tariff, waitingSeconds);
+      const waitSession = this.database.db
+        .prepare(`SELECT id FROM waiting_sessions WHERE order_id = ?`)
+        .get(orderId) as { id: string } | undefined;
+
+      if (waitSession) {
+        this.database.db
+          .prepare(
+            `UPDATE waiting_sessions SET ended_at = ?, paid_minutes = ?, total_charge = ? WHERE id = ?`,
+          )
+          .run(nowIso, waitCalc.paidMinutes, waitCalc.waitingFee, waitSession.id);
+
+        if (waitCalc.waitingFee > 0) {
+          this.database.db
+            .prepare(
+              `INSERT INTO waiting_charges (id, order_id, session_id, paid_minutes, rate_per_min, amount)
+               VALUES (?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              uid('wc'),
+              orderId,
+              waitSession.id,
+              waitCalc.paidMinutes,
+              tariff.wait_rate_per_min,
+              waitCalc.waitingFee,
+            );
+        }
+      }
+
+      const initialPrice = calculateFare(tariff, 0, waitingSeconds);
+
+      this.database.db
+        .prepare(
+          `UPDATE orders SET status = 'in_progress', updated_at = datetime('now') WHERE id = ?`,
+        )
+        .run(orderId);
+
+      this.database.db
+        .prepare(
+          `INSERT INTO trips (id, order_id, driver_id, customer_id, start_lat, start_lng, distance_km, waiting_seconds, idle_wait_seconds, idle_wait_charge, last_moved_at, final_price, started_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, 0, 0, ?, ?, ?)`,
+        )
+        .run(
+          uid('trip'),
+          orderId,
+          order.driver_id,
+          order.customer_id,
+          startLat,
+          startLng,
+          waitingSeconds,
+          nowIso,
+          initialPrice,
+          nowIso,
+        );
+
+      this.database.db
+        .prepare(
+          `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+           VALUES (?, ?, ?, 'in_progress', ?, ?)`,
+        )
+        .run(
+          uid('osh'),
+          orderId,
+          currentStatus,
+          userId,
+          `Safar va taksometr boshlandi (Kutish: ${waitCalc.waitingFee} so'm)`,
+        );
+    } else if (targetStatus === 'completed') {
+      const trip = this.database.db
+        .prepare(`SELECT * FROM trips WHERE order_id = ?`)
+        .get(orderId) as any;
+
+      const endLat = coords?.lat ?? order.dropoff_lat;
+      const endLng = coords?.lng ?? order.dropoff_lng;
+      const distanceKm = trip ? Number(trip.distance_km) : order.estimated_distance_km;
+      const waitingSeconds = trip ? Number(trip.waiting_seconds) : 0;
+      const lastMoved = trip?.last_moved_at || trip?.started_at || nowIso;
+      const currentStopSec = trip
+        ? Math.max(0, Math.floor((Date.now() - Date.parse(lastMoved)) / 1000))
+        : 0;
+      const totalIdleSec = Number(trip?.idle_wait_seconds || 0) + currentStopSec;
+      const idleCalc = computeIdleWaitCharge(tariff, totalIdleSec);
+      const durationSeconds = trip
+        ? Math.max(1, Math.floor((Date.now() - Date.parse(trip.started_at)) / 1000))
+        : 0;
+      const finalPrice = calculateFare(tariff, distanceKm, waitingSeconds, totalIdleSec);
+
+      if (trip) {
+        this.database.db
+          .prepare(
+            `UPDATE trips SET end_lat = ?, end_lng = ?, duration_seconds = ?, idle_wait_seconds = ?, idle_wait_charge = ?, final_price = ?, ended_at = ? WHERE id = ?`,
+          )
+          .run(
+            endLat,
+            endLng,
+            durationSeconds,
+            totalIdleSec,
+            idleCalc.idleFee,
+            finalPrice,
+            nowIso,
+            trip.id,
+          );
+      }
+
+      this.database.db
+        .prepare(
+          `UPDATE orders SET status = 'completed', updated_at = datetime('now') WHERE id = ?`,
+        )
+        .run(orderId);
+
+      this.database.db
+        .prepare(
+          `UPDATE drivers SET is_busy = 0, total_trips = total_trips + 1, daily_earnings = daily_earnings + ?, total_earnings = total_earnings + ? WHERE id = ?`,
+        )
+        .run(finalPrice, finalPrice, order.driver_id);
+
+      this.database.db
+        .prepare(
+          `INSERT OR IGNORE INTO payments (id, order_id, amount, method, status)
+           VALUES (?, ?, ?, ?, 'pending')`,
+        )
+        .run(uid('pay'), orderId, finalPrice, order.payment_method);
+
+      this.database.db
+        .prepare(
+          `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+           VALUES (?, ?, ?, 'completed', ?, ?)`,
+        )
+        .run(
+          uid('osh'),
+          orderId,
+          currentStatus,
+          userId,
+          `Safar yakunlandi. Yakuniy narx: ${finalPrice} so'm`,
+        );
+    } else if (targetStatus === 'cancelled') {
+      this.database.db
+        .prepare(
+          `UPDATE orders SET status = 'cancelled', cancelled_by = ?, cancel_reason = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .run(userId, coords?.reason || 'Foydalanuvchi tomonidan bekor qilindi', orderId);
+
+      if (order.driver_id) {
+        this.database.db
+          .prepare(`UPDATE drivers SET is_busy = 0 WHERE id = ?`)
+          .run(order.driver_id);
+      }
+
+      this.database.db
+        .prepare(
+          `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
+           VALUES (?, ?, ?, 'cancelled', ?, ?)`,
+        )
+        .run(
+          uid('osh'),
+          orderId,
+          currentStatus,
+          userId,
+          coords?.reason || 'Buyurtma bekor qilindi',
+        );
+    } else {
+      this.database.db
+        .prepare(
+          `UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?`,
+        )
+        .run(targetStatus, orderId);
+
+      this.database.db
+        .prepare(
+          `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(uid('osh'), orderId, currentStatus, targetStatus, userId);
+    }
+
+    const updated = this.getOrderDetails(orderId);
+    this.gateway.emitOrderUpdated(updated);
+    return updated;
+  }
+
+  /**
+   * Records single or batched offline GPS points for an active trip.
+   * Server validates accuracy, duplicates, and GPS jumps, and computes fare.
+   */
+  syncTripLocations(
+    tripId: string,
+    userId: string,
+    points: Array<{ lat: number; lng: number; accuracy?: number; recordedAt?: string }>,
+  ) {
+    const trip = this.database.db
+      .prepare(
+        `SELECT t.*, o.tariff_snapshot, o.status as order_status, d.user_id as driver_user_id, c.user_id as customer_user_id
+         FROM trips t
+         JOIN orders o ON o.id = t.order_id
+         JOIN drivers d ON d.id = t.driver_id
+         JOIN customers c ON c.id = t.customer_id
+         WHERE t.id = ?`,
+      )
+      .get(tripId) as any;
+
+    if (!trip) throw new NotFoundException('Safar topilmadi');
+    if (trip.driver_user_id !== userId) {
+      throw new ForbiddenException('Faqat haydovchi safar koordinatalarini yuborishi mumkin');
+    }
+    if (trip.order_status !== 'in_progress') {
+      throw new BadRequestException('Taksometr faqat safar davomida ishlaydi');
+    }
+
+    const lastAccepted = this.database.db
+      .prepare(
+        `SELECT lat, lng, accuracy, recorded_at as recordedAt
+         FROM trip_locations WHERE trip_id = ? AND accepted = 1
+         ORDER BY recorded_at DESC LIMIT 1`,
+      )
+      .get(tripId) as any;
+
+    let prev = lastAccepted || {
+      lat: trip.start_lat,
+      lng: trip.start_lng,
+      recordedAt: trip.started_at,
+    };
+
+    let addedKm = 0;
+    let acceptedCount = 0;
+    let rejectedCount = 0;
+
+    const insertLoc = this.database.db.prepare(
+      `INSERT INTO trip_locations (id, trip_id, lat, lng, accuracy, speed_kmh, accepted, recorded_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    for (const pt of points) {
+      const check = evaluateGpsPoint(prev, pt);
+      insertLoc.run(
+        uid('tloc'),
+        tripId,
+        pt.lat,
+        pt.lng,
+        pt.accuracy ?? 10,
+        Number(check.speedKmh.toFixed(1)),
+        check.accepted ? 1 : 0,
+        pt.recordedAt || new Date().toISOString(),
+      );
+
+      if (check.accepted) {
+        addedKm += check.deltaKm;
+        prev = {
+          lat: pt.lat,
+          lng: pt.lng,
+          accuracy: pt.accuracy ?? 10,
+          recordedAt: pt.recordedAt || new Date().toISOString(),
+        };
+        acceptedCount++;
+      } else {
+        rejectedCount++;
+      }
+    }
+
+    const newDistanceKm = Number((Number(trip.distance_km) + addedKm).toFixed(3));
+    const tariff: TariffSnapshot = JSON.parse(trip.tariff_snapshot);
+    const nowIso = new Date().toISOString();
+    const lastMoved = trip.last_moved_at || trip.started_at;
+    let totalIdleSec = Number(trip.idle_wait_seconds || 0);
+    let nextLastMoved = lastMoved;
+
+    if (addedKm > 0.005) {
+      // Car moved: bank any stop time above threshold and reset last_moved_at
+      const stopSec = Math.max(0, Math.floor((Date.now() - Date.parse(lastMoved)) / 1000));
+      if (stopSec > 30) {
+        totalIdleSec += stopSec;
+      }
+      nextLastMoved = nowIso;
+    } else {
+      const stopSec = Math.max(0, Math.floor((Date.now() - Date.parse(lastMoved)) / 1000));
+      totalIdleSec += stopSec;
+    }
+
+    const idleCalc = computeIdleWaitCharge(tariff, totalIdleSec);
+    const currentPrice = calculateFare(
+      tariff,
+      newDistanceKm,
+      Number(trip.waiting_seconds),
+      totalIdleSec,
+    );
+    const durationSeconds = Math.max(
+      1,
+      Math.floor((Date.now() - Date.parse(trip.started_at)) / 1000),
+    );
+
+    this.database.db
+      .prepare(
+        `UPDATE trips SET distance_km = ?, duration_seconds = ?, idle_wait_seconds = ?, idle_wait_charge = ?, last_moved_at = ?, final_price = ? WHERE id = ?`,
+      )
+      .run(
+        newDistanceKm,
+        durationSeconds,
+        totalIdleSec,
+        idleCalc.idleFee,
+        nextLastMoved,
+        currentPrice,
+        tripId,
+      );
+
+    this.gateway.emitTripMeter({
+      orderId: trip.order_id,
+      tripId,
+      distanceKm: newDistanceKm,
+      currentPrice,
+      durationSeconds,
+      customerUserId: trip.customer_user_id,
+      driverUserId: trip.driver_user_id,
+    });
+
+    return {
+      tripId,
+      acceptedCount,
+      rejectedCount,
+      distanceKm: newDistanceKm,
+      currentPrice,
+      durationSeconds,
+    };
+  }
+
+  confirmPayment(orderId: string, userId: string, method?: 'cash' | 'card') {
+    const payment = this.database.db
+      .prepare(`SELECT * FROM payments WHERE order_id = ?`)
+      .get(orderId) as any;
+    if (!payment) throw new NotFoundException("To'lov yozuvi topilmadi");
+
+    this.database.db
+      .prepare(
+        `UPDATE payments SET status = 'paid', method = COALESCE(?, method), confirmed_by = ?, updated_at = datetime('now') WHERE order_id = ?`,
+      )
+      .run(method || null, userId, orderId);
+
+    const updated = this.getOrderDetails(orderId);
+    this.gateway.emitOrderUpdated(updated);
+    return updated;
+  }
+
+  rateOrder(orderId: string, userId: string, score: number, comment?: string) {
+    if (score < 1 || score > 5) {
+      throw new BadRequestException("Reyting 1 dan 5 gacha bo'lishi kerak");
+    }
+    const order = this.database.db
+      .prepare(`SELECT * FROM orders WHERE id = ?`)
+      .get(orderId) as any;
+    if (!order || !order.driver_id) {
+      throw new NotFoundException('Yakunlangan buyurtma topilmadi');
+    }
+
+    this.database.db
+      .prepare(
+        `INSERT INTO ratings (id, order_id, from_user_id, to_driver_id, score, comment)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(order_id) DO UPDATE SET score = excluded.score, comment = excluded.comment`,
+      )
+      .run(uid('rat'), orderId, userId, order.driver_id, score, comment || null);
+
+    const avg = this.database.db
+      .prepare(`SELECT AVG(score) as avg_score FROM ratings WHERE to_driver_id = ?`)
+      .get(order.driver_id) as { avg_score: number };
+
+    this.database.db
+      .prepare(`UPDATE drivers SET rating = ? WHERE id = ?`)
+      .run(Number((avg?.avg_score || 5).toFixed(2)), order.driver_id);
+
+    const updated = this.getOrderDetails(orderId);
+    this.gateway.emitOrderUpdated(updated);
+    return updated;
+  }
+
+  submitComplaint(
+    orderId: string,
+    userId: string,
+    subject: string,
+    description: string,
+  ) {
+    if (!subject?.trim() || !description?.trim()) {
+      throw new BadRequestException('Shikoyat mavzusi va matnini kiriting');
+    }
+    const id = uid('cmp');
+    this.database.db
+      .prepare(
+        `INSERT INTO complaints (id, order_id, user_id, subject, description, status)
+         VALUES (?, ?, ?, ?, ?, 'open')`,
+      )
+      .run(id, orderId, userId, subject.trim(), description.trim());
+    return { ok: true, id };
+  }
+
+  private assertOrderParticipant(orderId: string, userId: string) {
+    const order = this.database.db
+      .prepare(
+        `SELECT o.id, cu.id as customer_user_id, du.id as driver_user_id
+         FROM orders o
+         JOIN customers c ON c.id = o.customer_id
+         JOIN users cu ON cu.id = c.user_id
+         LEFT JOIN drivers d ON d.id = o.driver_id
+         LEFT JOIN users du ON du.id = d.user_id
+         WHERE o.id = ?`,
+      )
+      .get(orderId) as any;
+
+    if (!order) throw new NotFoundException('Buyurtma topilmadi');
+    if (order.customer_user_id !== userId && order.driver_user_id !== userId) {
+      throw new ForbiddenException('Faqat buyurtma ishtirokchilari bog‘lana oladi');
+    }
+    if (order.status === 'in_progress' && order.trip_id) {
+      const tripRow = this.database.db
+        .prepare(`SELECT * FROM trips WHERE id = ?`)
+        .get(order.trip_id) as any;
+      if (tripRow) {
+        const lastMoved = tripRow.last_moved_at || tripRow.started_at;
+        const currentStopSec = Math.max(
+          0,
+          Math.floor((Date.now() - Date.parse(lastMoved)) / 1000),
+        );
+        const totalIdleSec = Number(tripRow.idle_wait_seconds || 0) + currentStopSec;
+        const idleCalc = computeIdleWaitCharge(order.tariff_snapshot, totalIdleSec);
+        order.trip_idle_minutes = idleCalc.idleMinutes;
+        order.trip_idle_charge = idleCalc.idleFee;
+        order.trip_final_price = calculateFare(
+          order.tariff_snapshot,
+          Number(tripRow.distance_km),
+          Number(tripRow.waiting_seconds),
+          totalIdleSec,
+        );
+      }
+    }
+    return order;
+  }
+
+  getChatMessages(orderId: string, userId: string) {
+    this.assertOrderParticipant(orderId, userId);
+    return this.database.db
+      .prepare(
+        `SELECT cm.*, u.first_name, u.last_name
+         FROM chat_messages cm
+         JOIN users u ON u.id = cm.sender_id
+         WHERE cm.order_id = ?
+         ORDER BY cm.created_at ASC`,
+      )
+      .all(orderId);
+  }
+
+  sendChatMessage(
+    orderId: string,
+    userId: string,
+    role: string,
+    message: string,
+  ) {
+    this.assertOrderParticipant(orderId, userId);
+    if (!message?.trim()) throw new BadRequestException('Xabar matni bo‘sh');
+
+    const id = uid('msg');
+    this.database.db
+      .prepare(
+        `INSERT INTO chat_messages (id, order_id, sender_id, sender_role, message)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(id, orderId, userId, role, message.trim());
+
+    const created = this.database.db
+      .prepare(
+        `SELECT cm.*, u.first_name, u.last_name
+         FROM chat_messages cm
+         JOIN users u ON u.id = cm.sender_id
+         WHERE cm.id = ?`,
+      )
+      .get(id);
+
+    this.gateway.emitChatMessage(orderId, created);
+    return created;
+  }
+
+  initiateMaskedCall(orderId: string, userId: string) {
+    const order = this.assertOrderParticipant(orderId, userId);
+    const calleeId =
+      order.customer_user_id === userId
+        ? order.driver_user_id
+        : order.customer_user_id;
+    if (!calleeId) {
+      throw new BadRequestException('Ikkinchi tomon hali biriktirilmagan');
+    }
+
+    const id = uid('call');
+    this.database.db
+      .prepare(
+        `INSERT INTO call_logs (id, order_id, caller_id, callee_id, status)
+         VALUES (?, ?, ?, ?, 'initiated')`,
+      )
+      .run(id, orderId, userId, calleeId);
+
+    this.gateway.emitCallIncoming(orderId, {
+      id,
+      orderId,
+      callerId: userId,
+      calleeId,
+      maskedNumber: '+998 71 200-**-**',
+    });
+
+    return { ok: true, id, maskedNumber: '+998 71 200-**-**' };
+  }
+
+  getPlatformSettings() {
+    return this.database.db
+      .prepare(`SELECT * FROM notification_settings WHERE id = 'default'`)
+      .get();
+  }
+}
