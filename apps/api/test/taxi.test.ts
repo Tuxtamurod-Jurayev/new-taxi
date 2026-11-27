@@ -18,6 +18,7 @@ function createMockGateway() {
     emitCargoNew: () => {},
     emitCargoClosed: () => {},
     emitCargoUpdated: () => {},
+    emitCustomerNotification: () => {},
   } as any;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import { apiFetch, formatSum, TASHKENT_PLACES } from '../lib/api';
+import { playOrderAlert } from '../lib/sound';
 import { Lang, T } from '../i18n/translations';
 import { AddressSearchInput } from './AddressSearchInput';
 import { CargoPanel } from './CargoPanel';
@@ -83,6 +84,10 @@ export function CustomerDashboard({
   const [complaintSent, setComplaintSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [arrivalNotice, setArrivalNotice] = useState<{
+    title: string;
+    body: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [drvForm, setDrvForm] = useState({
@@ -186,17 +191,35 @@ export function CustomerDashboard({
     const onTripMeter = (payload: any) => {
       setLiveMeter(payload);
     };
+    const onCustomerNotification = (payload: any) => {
+      setArrivalNotice({
+        title: payload.title || 'Avtomashina yetib keldi!',
+        body: payload.body || '60 soniya bepul kutish boshlandi',
+      });
+      playOrderAlert(true, true);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification(payload.title || 'Avtomashina yetib keldi!', {
+            body: payload.body || '60 soniya bepul kutish boshlandi',
+          });
+        } catch {
+          // ignore
+        }
+      }
+    };
 
     socket.on('order:updated', onOrderUpdated);
     socket.on('driver:location', onDriverLoc);
     socket.on('driver:nearby_move', onNearbyMove);
     socket.on('trip:meter', onTripMeter);
+    socket.on('customer:notification', onCustomerNotification);
 
     return () => {
       socket.off('order:updated', onOrderUpdated);
       socket.off('driver:location', onDriverLoc);
       socket.off('driver:nearby_move', onNearbyMove);
       socket.off('trip:meter', onTripMeter);
+      socket.off('customer:notification', onCustomerNotification);
     };
   }, [socket]);
 
@@ -234,6 +257,10 @@ export function CustomerDashboard({
 
   async function handleCreateOrder() {
     setError(null);
+    setArrivalNotice(null);
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {});
+    }
     setBusy(true);
     try {
       const selectedRoute = estimate?.routes?.[selectedRouteIdx];
@@ -385,6 +412,24 @@ export function CustomerDashboard({
 
       {tab === 'map' && (
         <div className="flex-1 relative overflow-hidden">
+          {arrivalNotice && (
+            <div className="absolute top-3 right-3 left-3 md:left-auto md:w-[400px] z-[450] bg-emerald-600 text-white rounded-lg shadow-lg border border-emerald-500 p-3.5 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <MIcon name="notifications_active" className="text-[20px] mt-0.5 shrink-0 animate-bounce" />
+                <div>
+                  <div className="text-sm font-medium">{arrivalNotice.title}</div>
+                  <div className="text-xs opacity-90 mt-0.5">{arrivalNotice.body}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setArrivalNotice(null)}
+                className="text-white/80 hover:text-white cursor-pointer"
+              >
+                <MIcon name="close" className="text-[18px]" />
+              </button>
+            </div>
+          )}
           <TaxiMap
             pickup={
               activeOrder

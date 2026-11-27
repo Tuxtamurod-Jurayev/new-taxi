@@ -539,12 +539,37 @@ export class OrdersService {
         .prepare(`SELECT user_id FROM customers WHERE id = ?`)
         .get(order.customer_id) as { user_id: string } | undefined;
       if (custRow) {
+        const drvInfo = this.database.db
+          .prepare(
+            `SELECT u.first_name, v.brand, v.model, v.plate_number, v.color
+             FROM drivers d
+             JOIN users u ON u.id = d.user_id
+             LEFT JOIN vehicles v ON v.driver_id = d.id
+             WHERE d.id = ?`,
+          )
+          .get(order.driver_id) as any;
+
+        const carDesc = drvInfo
+          ? `${drvInfo.color || ''} ${drvInfo.brand || ''} ${drvInfo.model || ''} (${drvInfo.plate_number || ''})`.trim()
+          : '';
+        const bodyText = carDesc
+          ? `${carDesc} • 60 soniya bepul kutish boshlandi`
+          : '60 soniya bepul kutish boshlandi';
+
         this.database.db
           .prepare(
             `INSERT INTO notification_logs (id, user_id, order_id, channel, title, body)
-             VALUES (?, ?, ?, 'push', 'Haydovchingiz manzilga yetib keldi', '60 soniya bepul kutish boshlandi')`,
+             VALUES (?, ?, ?, 'push', 'Avtomashina yetib keldi', ?)`,
           )
-          .run(uid('nlog'), custRow.user_id, orderId);
+          .run(uid('nlog'), custRow.user_id, orderId, bodyText);
+
+        this.gateway.emitCustomerNotification(custRow.user_id, {
+          orderId,
+          type: 'arrived',
+          title: 'Avtomashina yetib keldi!',
+          body: bodyText,
+          arrivedAt: nowIso,
+        });
       }
 
       this.database.db

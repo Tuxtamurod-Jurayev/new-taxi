@@ -119,6 +119,10 @@ export class TaxiGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(`order:${orderId}`).emit('call:incoming', payload);
   }
 
+  emitCustomerNotification(userId: string, payload: any) {
+    this.server.to(`user:${userId}`).emit('customer:notification', payload);
+  }
+
   emitCargoNew(cargo: any) {
     this.server.to('role:driver').to('role:admin').emit('cargo:new', cargo);
   }
