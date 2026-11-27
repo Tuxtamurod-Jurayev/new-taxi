@@ -78,9 +78,17 @@ export class CargoService {
     }
 
     const vehicle = this.database.db
-      .prepare(`SELECT * FROM cargo_vehicles WHERE id = ?`)
+      .prepare(`SELECT * FROM cargo_vehicles WHERE id = ? AND is_active = 1`)
       .get(body.vehicleTypeId) as any;
     if (!vehicle) throw new BadRequestException('Yuk transporti turi topilmadi');
+    if (!Number.isFinite(body.weightKg) || body.weightKg <= 0) {
+      throw new BadRequestException("Yuk og'irligi musbat son bo'lishi kerak");
+    }
+    if (body.weightKg > vehicle.capacity_kg) {
+      throw new BadRequestException(
+        `Tanlangan transport (${vehicle.name}) maksimal sig'imi ${vehicle.capacity_kg} kg`,
+      );
+    }
 
     const distanceKm = estimateRoadDistanceKm(
       body.pickupLat,
@@ -215,9 +223,25 @@ export class CargoService {
     otp?: string,
   ) {
     const cargo = this.database.db
-      .prepare(`SELECT * FROM cargo_orders WHERE id = ?`)
+      .prepare(
+        `SELECT co.*, d.user_id as driver_user_id, c.user_id as customer_user_id
+         FROM cargo_orders co
+         JOIN customers c ON c.id = co.customer_id
+         LEFT JOIN drivers d ON d.id = co.driver_id
+         WHERE co.id = ?`,
+      )
       .get(cargoId) as any;
     if (!cargo) throw new NotFoundException('Yuk buyurtmasi topilmadi');
+
+    if (cargo.driver_user_id !== userId && cargo.customer_user_id !== userId) {
+      throw new ForbiddenException('Sizda ushbu yuk buyurtmasini o‘zgartirish huquqi yo‘q');
+    }
+    if (cargo.customer_user_id === userId && status !== 'cancelled') {
+      throw new ForbiddenException('Mijoz yuk buyurtmasini faqat bekor qilishi mumkin');
+    }
+    if (cargo.status === 'delivered' || cargo.status === 'cancelled') {
+      throw new BadRequestException('Yakunlangan yuk buyurtmasini o‘zgartirib bo‘lmaydi');
+    }
 
     if (status === 'delivered' && cargo.delivery_otp && otp && otp !== cargo.delivery_otp) {
       throw new BadRequestException("Qabul qiluvchi OTP kodi noto'g'ri");

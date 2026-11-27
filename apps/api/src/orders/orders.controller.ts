@@ -57,8 +57,8 @@ export class OrdersController {
   }
 
   @Get(':id')
-  getOrder(@Param('id') id: string) {
-    return this.ordersService.getOrderDetails(id);
+  getOrder(@Param('id') id: string, @Req() req: { user: JwtPayload }) {
+    return this.ordersService.getOrderForUser(id, req.user.sub, req.user.activeRole);
   }
 
   @Roles('driver')

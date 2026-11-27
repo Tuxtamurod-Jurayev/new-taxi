@@ -119,6 +119,13 @@ export class OrdersService {
     };
   }
 
+  getOrderForUser(orderId: string, userId: string, role: string) {
+    if (role !== 'admin') {
+      this.assertOrderParticipant(orderId, userId);
+    }
+    return this.getOrderDetails(orderId);
+  }
+
   getOrderDetails(orderId: string) {
     const order = this.database.db
       .prepare(
@@ -235,8 +242,26 @@ export class OrdersService {
       routeGeometry?: [number, number][];
       tariffId?: string;
       paymentMethod?: 'cash' | 'card';
+      idempotencyKey?: string;
     },
   ) {
+    if (
+      !Number.isFinite(body.pickupLat) ||
+      !Number.isFinite(body.pickupLng) ||
+      Math.abs(body.pickupLat) > 90 ||
+      Math.abs(body.pickupLng) > 180
+    ) {
+      throw new BadRequestException("Boshlang'ich GPS koordinatalari noto'g'ri");
+    }
+
+    if (body.idempotencyKey) {
+      const existingByKey = this.database.db
+        .prepare(`SELECT id FROM orders WHERE id = ?`)
+        .get(`ord_${body.idempotencyKey}`) as { id: string } | undefined;
+      if (existingByKey) {
+        return this.getOrderDetails(existingByKey.id);
+      }
+    }
     let customer = this.database.db
       .prepare(`SELECT * FROM customers WHERE user_id = ?`)
       .get(userId) as any;
@@ -292,11 +317,22 @@ export class OrdersService {
       }
     }
 
-    const orderId = uid('ord');
+    const orderId = body.idempotencyKey ? `ord_${body.idempotencyKey}` : uid('ord');
     const tariffSnapJson = JSON.stringify(tariff);
 
-    this.database.db
-      .prepare(
+    const db = this.database.db;
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const stillActive = db
+        .prepare(
+          `SELECT id FROM orders WHERE customer_id = ? AND status NOT IN ('completed', 'cancelled')`,
+        )
+        .get(customer.id);
+      if (stillActive) {
+        throw new ConflictException('Sizda hozirda faol buyurtma mavjud');
+      }
+
+      db.prepare(
         `INSERT INTO orders (
           id, customer_id, tariff_id, tariff_snapshot,
           pickup_address, dropoff_address,
@@ -304,8 +340,7 @@ export class OrdersService {
           estimated_distance_km, estimated_price, destination_type, selected_route_geometry,
           payment_method, status
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'searching')`,
-      )
-      .run(
+      ).run(
         orderId,
         customer.id,
         tariff.id,
@@ -323,36 +358,41 @@ export class OrdersService {
         body.paymentMethod || 'cash',
       );
 
-    if (!isOpenTrip && routeGeomJson) {
-      this.database.db
-        .prepare(
+      if (!isOpenTrip && routeGeomJson) {
+        db.prepare(
           `INSERT INTO route_history (id, order_id, route_type, distance_km, duration_min, geometry)
            VALUES (?, ?, 'primary', ?, ?, ?)`,
-        )
-        .run(
+        ).run(
           uid('rt'),
           orderId,
           distanceKm,
           Math.max(1, Math.round(distanceKm * 2.4)),
           routeGeomJson,
         );
-    }
+      }
 
-    this.database.db
-      .prepare(
+      db.prepare(
         `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
          VALUES (?, ?, NULL, 'searching', ?, ?)`,
-      )
-      .run(
+      ).run(
         uid('osh'),
         orderId,
         userId,
         isOpenTrip ? 'Manzilsiz (open_trip) buyurtma yaratildi' : 'Buyurtma yaratildi',
       );
 
-    this.database.db
-      .prepare(`UPDATE customers SET total_orders = total_orders + 1 WHERE id = ?`)
-      .run(customer.id);
+      db.prepare(`UPDATE customers SET total_orders = total_orders + 1 WHERE id = ?`).run(
+        customer.id,
+      );
+      db.exec('COMMIT;');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK;');
+      } catch {
+        // already rolled back
+      }
+      throw err;
+    }
 
     const fullOrder = this.getOrderDetails(orderId);
     this.gateway.emitNewOrderToDrivers(fullOrder);
@@ -496,8 +536,16 @@ export class OrdersService {
       );
     }
 
-    if (role === 'customer' && targetStatus !== 'cancelled') {
-      throw new ForbiddenException('Mijoz faqat buyurtmani bekor qila oladi');
+    if (role === 'customer') {
+      if (targetStatus !== 'cancelled') {
+        throw new ForbiddenException('Mijoz faqat buyurtmani bekor qila oladi');
+      }
+      const customer = this.database.db
+        .prepare(`SELECT id FROM customers WHERE user_id = ?`)
+        .get(userId) as { id: string } | undefined;
+      if (!customer || customer.id !== order.customer_id) {
+        throw new ForbiddenException('Bu buyurtma sizga tegishli emas');
+      }
     }
 
     if (role === 'driver') {
@@ -910,14 +958,20 @@ export class OrdersService {
   }
 
   confirmPayment(orderId: string, userId: string, method?: 'cash' | 'card') {
+    this.assertOrderParticipant(orderId, userId);
     const payment = this.database.db
       .prepare(`SELECT * FROM payments WHERE order_id = ?`)
       .get(orderId) as any;
     if (!payment) throw new NotFoundException("To'lov yozuvi topilmadi");
 
+    // Idempotent: if already paid, return order without double-confirming
+    if (payment.status === 'paid') {
+      return this.getOrderDetails(orderId);
+    }
+
     this.database.db
       .prepare(
-        `UPDATE payments SET status = 'paid', method = COALESCE(?, method), confirmed_by = ?, updated_at = datetime('now') WHERE order_id = ?`,
+        `UPDATE payments SET status = 'paid', method = COALESCE(?, method), confirmed_by = ?, updated_at = datetime('now') WHERE order_id = ? AND status != 'paid'`,
       )
       .run(method || null, userId, orderId);
 
@@ -931,10 +985,17 @@ export class OrdersService {
       throw new BadRequestException("Reyting 1 dan 5 gacha bo'lishi kerak");
     }
     const order = this.database.db
-      .prepare(`SELECT * FROM orders WHERE id = ?`)
+      .prepare(
+        `SELECT o.*, c.user_id as customer_user_id
+         FROM orders o JOIN customers c ON c.id = o.customer_id
+         WHERE o.id = ?`,
+      )
       .get(orderId) as any;
     if (!order || !order.driver_id) {
       throw new NotFoundException('Yakunlangan buyurtma topilmadi');
+    }
+    if (order.customer_user_id !== userId) {
+      throw new ForbiddenException('Faqat buyurtma egasi baholay oladi');
     }
 
     this.database.db

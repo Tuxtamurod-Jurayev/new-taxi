@@ -366,3 +366,12 @@ ALTER TABLE tariffs ADD COLUMN IF NOT EXISTS idle_wait_rate_per_min INTEGER NOT 
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS last_moved_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS idle_wait_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE trips ADD COLUMN IF NOT EXISTS idle_wait_charge INTEGER NOT NULL DEFAULT 0;
+
+
+-- Composite Performance Indexes
+CREATE INDEX IF NOT EXISTS idx_orders_status_driver ON orders(status, driver_id);
+CREATE INDEX IF NOT EXISTS idx_orders_customer_status ON orders(customer_id, status);
+CREATE INDEX IF NOT EXISTS idx_trip_locations_trip_time ON trip_locations(trip_id, recorded_at);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_order_time ON chat_messages(order_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_cargo_orders_status_driver ON cargo_orders(status, driver_id);
+CREATE INDEX IF NOT EXISTS idx_drivers_online_type ON drivers(is_online, is_busy, verification_status, service_type);

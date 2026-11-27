@@ -761,10 +761,9 @@ export function CustomerDashboard({
                 <button
                   onClick={handleCreateOrder}
                   disabled={busy || !pickup.address || (!openTrip && !dropoff.address)}
-                  className="w-full py-3 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-semibold text-sm shadow-sm transition cursor-pointer disabled:opacity-50"
+                  className="w-full py-3 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-medium text-sm shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   {t.orderTaxi}
-                  {estimate ? ` • ${formatSum(estimate.estimatedPrice)}` : openTrip ? ` • ${formatSum(tariffs.find((x) => x.id === selectedTariff)?.base_fare || 5000)}` : ''}
                 </button>
               </>
             ) : (

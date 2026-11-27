@@ -9,10 +9,12 @@ import { DriverController } from './driver/driver.controller';
 import { AdminController } from './admin/admin.controller';
 import { CargoService } from './cargo/cargo.service';
 import { CargoController } from './cargo/cargo.controller';
+import { HealthController } from './health.controller';
 
 @Module({
   providers: [DatabaseService, TaxiGateway, AuthService, OrdersService, CargoService],
   controllers: [
+    HealthController,
     AuthController,
     OrdersController,
     DriverController,

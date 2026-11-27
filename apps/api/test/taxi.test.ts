@@ -261,4 +261,73 @@ describe('Yagona Taxi Core Business Logic', () => {
     ) as any;
     assert.equal(delivered.status, 'delivered');
   });
+
+  it('QA Security & Edge Cases: IDOR blocked, idempotency, payment idempotency, cargo weight limit, completed re-start blocked', async () => {
+    // 1. Order idempotency
+    const o1 = await ordersService.createOrder('usr_cust_1', {
+      pickupAddress: 'Toshkent',
+      dropoffAddress: 'Chorsu',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+      idempotencyKey: 'idem_test_1',
+    });
+    const o1Dup = await ordersService.createOrder('usr_cust_1', {
+      pickupAddress: 'Toshkent',
+      dropoffAddress: 'Chorsu',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+      idempotencyKey: 'idem_test_1',
+    });
+    assert.equal(o1.id, o1Dup.id);
+
+    // 2. IDOR: unrelated driver usr_drv_2 cannot read or cancel cust_1's order
+    assert.throws(
+      () => ordersService.getOrderForUser(o1.id, 'usr_drv_2', 'driver'),
+      /ishtirokchilari/,
+    );
+    assert.throws(
+      () => ordersService.transitionStatus(o1.id, 'usr_drv_2', 'customer', 'cancelled'),
+      /tegishli emas/,
+    );
+
+    // 3. Complete trip -> block re-start -> idempotent payment
+    ordersService.acceptOrder(o1.id, 'usr_drv_1');
+    ordersService.transitionStatus(o1.id, 'usr_drv_1', 'driver', 'arrived');
+    ordersService.transitionStatus(o1.id, 'usr_drv_1', 'driver', 'in_progress');
+    ordersService.transitionStatus(o1.id, 'usr_drv_1', 'driver', 'completed');
+
+    assert.throws(
+      () => ordersService.transitionStatus(o1.id, 'usr_drv_1', 'driver', 'in_progress'),
+      /o'tib bo'lmaydi/,
+    );
+
+    const p1 = ordersService.confirmPayment(o1.id, 'usr_cust_1', 'card');
+    const p2 = ordersService.confirmPayment(o1.id, 'usr_cust_1', 'card');
+    assert.equal(p1.payment_status, 'paid');
+    assert.equal(p2.payment_status, 'paid');
+
+    // 4. Cargo capacity validation
+    const cargoService = new CargoService(dbService, createMockGateway());
+    assert.throws(
+      () =>
+        cargoService.createCargoOrder('usr_cust_1', {
+          vehicleTypeId: 'cveh_light', // max 150 kg
+          cargoType: 'Temir',
+          weightKg: 500,
+          receiverName: 'Vali',
+          receiverPhone: '+998901112233',
+          pickupAddress: 'A',
+          dropoffAddress: 'B',
+          pickupLat: 41.31,
+          pickupLng: 69.27,
+          dropoffLat: 41.32,
+          dropoffLng: 69.23,
+        }),
+      /maksimal sig'imi 150 kg/,
+    );
+  });
 });
