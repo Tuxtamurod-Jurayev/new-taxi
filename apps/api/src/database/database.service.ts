@@ -441,12 +441,81 @@ export class DatabaseService implements OnModuleInit {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS driver_wallets (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT UNIQUE NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        balance INTEGER NOT NULL DEFAULT 0,
+        reserved_balance INTEGER NOT NULL DEFAULT 0,
+        currency TEXT NOT NULL DEFAULT 'UZS',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_transactions (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        wallet_id TEXT NOT NULL REFERENCES driver_wallets(id) ON DELETE CASCADE,
+        order_id TEXT,
+        transaction_type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        balance_before INTEGER NOT NULL,
+        balance_after INTEGER NOT NULL,
+        reference_id TEXT,
+        description TEXT,
+        status TEXT NOT NULL DEFAULT 'completed',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS commission_settings (
+        id TEXT PRIMARY KEY,
+        commission_percentage REAL NOT NULL DEFAULT 10,
+        minimum_balance INTEGER NOT NULL DEFAULT 5000,
+        topup_limit INTEGER NOT NULL DEFAULT 5000000,
+        effective_from TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_by TEXT REFERENCES users(id),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS order_commissions (
+        id TEXT PRIMARY KEY,
+        order_id TEXT UNIQUE NOT NULL,
+        driver_id TEXT NOT NULL REFERENCES drivers(id),
+        order_amount INTEGER NOT NULL,
+        commission_percentage REAL NOT NULL,
+        commission_amount INTEGER NOT NULL,
+        driver_amount INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'settled',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS wallet_topups (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        amount INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        provider_transaction_id TEXT UNIQUE,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS wallet_reservations (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        order_id TEXT UNIQUE NOT NULL,
+        reserved_amount INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'reserved',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE INDEX IF NOT EXISTS idx_orders_status_driver ON orders(status, driver_id);
       CREATE INDEX IF NOT EXISTS idx_orders_customer_status ON orders(customer_id, status);
       CREATE INDEX IF NOT EXISTS idx_trip_locations_trip_time ON trip_locations(trip_id, recorded_at);
       CREATE INDEX IF NOT EXISTS idx_chat_messages_order_time ON chat_messages(order_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_cargo_orders_status_driver ON cargo_orders(status, driver_id);
       CREATE INDEX IF NOT EXISTS idx_drivers_online_type ON drivers(is_online, is_busy, verification_status, service_type);
+      CREATE INDEX IF NOT EXISTS idx_driver_tx_driver_time ON driver_transactions(driver_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_order_commissions_driver ON order_commissions(driver_id, created_at);
     `);
   }
 
@@ -574,6 +643,30 @@ export class DatabaseService implements OnModuleInit {
       .prepare(
         `INSERT OR IGNORE INTO notification_settings (id, sound_enabled, vibration_enabled, repeat_interval_sec, chat_enabled, call_enabled, cargo_enabled, gps_calc_enabled, route_mode)
          VALUES ('default', 1, 1, 8, 1, 1, 1, 1, 'alternative')`,
+      )
+      .run();
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO commission_settings (id, commission_percentage, minimum_balance, topup_limit)
+         VALUES ('default', 10, 5000, 5000000)`,
+      )
+      .run();
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO driver_wallets (id, driver_id, balance, reserved_balance, currency, status)
+         VALUES ('wal_1', 'drv_1', 100000, 0, 'UZS', 'active'),
+                ('wal_2', 'drv_2', 50000, 0, 'UZS', 'active'),
+                ('wal_3', 'drv_3', 0, 0, 'UZS', 'active')`,
+      )
+      .run();
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO driver_transactions (id, driver_id, wallet_id, transaction_type, amount, balance_before, balance_after, reference_id, description, status)
+         VALUES ('tx_seed_1', 'drv_1', 'wal_1', 'topup', 100000, 0, 100000, 'init_seed_1', 'Boshlang‘ich balans', 'completed'),
+                ('tx_seed_2', 'drv_2', 'wal_2', 'topup', 50000, 0, 50000, 'init_seed_2', 'Boshlang‘ich balans', 'completed')`,
       )
       .run();
 

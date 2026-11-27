@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DatabaseService, uid } from '../database/database.service';
 import {
@@ -17,6 +18,7 @@ import {
   haversineKm,
   TariffSnapshot,
 } from '../common/geo';
+import { FinanceService, INSUFFICIENT_BALANCE_MSG } from '../finance/finance.service';
 import { TaxiGateway } from '../realtime/taxi.gateway';
 
 export type OrderStatus =
@@ -45,6 +47,7 @@ export class OrdersService {
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(TaxiGateway) private readonly gateway: TaxiGateway,
+    @Optional() @Inject(FinanceService) private readonly finance?: FinanceService,
   ) {}
 
   getActiveTariffs() {
@@ -407,6 +410,9 @@ export class OrdersService {
     if (driver.verification_status !== 'approved' || driver.service_type !== 'passenger') {
       return [];
     }
+    if (this.finance && !this.finance.canDriverAcceptOrders(driver.id).allowed) {
+      return [];
+    }
 
     const rows = this.database.db
       .prepare(
@@ -472,10 +478,17 @@ export class OrdersService {
     if (driver.is_busy) {
       throw new ConflictException('Sizda hozirda faol buyurtma mavjud');
     }
+    if (this.finance && !this.finance.canDriverAcceptOrders(driver.id).allowed) {
+      throw new ForbiddenException(INSUFFICIENT_BALANCE_MSG);
+    }
 
     const db = this.database.db;
     db.exec('BEGIN IMMEDIATE;');
     try {
+      const orderRow = db
+        .prepare(`SELECT estimated_price FROM orders WHERE id = ?`)
+        .get(orderId) as { estimated_price: number } | undefined;
+
       const result = db
         .prepare(
           `UPDATE orders
@@ -489,6 +502,10 @@ export class OrdersService {
         throw new ConflictException(
           'Bu buyurtma allaqachon boshqa haydovchi tomonidan qabul qilingan',
         );
+      }
+
+      if (this.finance && orderRow) {
+        this.finance.reserveForOrder(driver.id, orderId, orderRow.estimated_price, true);
       }
 
       db.prepare(`UPDATE drivers SET is_busy = 1 WHERE id = ?`).run(driver.id);
@@ -769,6 +786,10 @@ export class OrdersService {
           userId,
           `Safar yakunlandi. Yakuniy narx: ${finalPrice} so'm`,
         );
+
+      if (this.finance && order.driver_id) {
+        this.finance.settleOrderCommission(orderId, order.driver_id, finalPrice);
+      }
     } else if (targetStatus === 'cancelled') {
       this.database.db
         .prepare(
@@ -794,6 +815,8 @@ export class OrdersService {
           userId,
           coords?.reason || 'Buyurtma bekor qilindi',
         );
+
+      this.finance?.releaseReservation(orderId);
     } else {
       this.database.db
         .prepare(

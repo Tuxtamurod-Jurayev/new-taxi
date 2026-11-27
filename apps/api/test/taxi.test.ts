@@ -4,6 +4,7 @@ import { DatabaseService } from '../src/database/database.service';
 import { AuthService, normalizePhone } from '../src/auth/auth.service';
 import { OrdersService } from '../src/orders/orders.service';
 import { CargoService } from '../src/cargo/cargo.service';
+import { FinanceService } from '../src/finance/finance.service';
 import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
 
 function createMockGateway() {
@@ -19,6 +20,7 @@ function createMockGateway() {
     emitCargoClosed: () => {},
     emitCargoUpdated: () => {},
     emitCustomerNotification: () => {},
+    emitWalletUpdated: () => {},
   } as any;
 }
 
@@ -329,5 +331,51 @@ describe('Yagona Taxi Core Business Logic', () => {
         }),
       /maksimal sig'imi 150 kg/,
     );
+  });
+
+  it('FinTech: 10% commission deduction, insufficient balance blocking, topup restore, idempotent settlement, cancel release', async () => {
+    const gateway = createMockGateway();
+    const finance = new FinanceService(dbService, gateway);
+    const finOrders = new OrdersService(dbService, gateway, finance);
+
+    // 1. Driver drv_1 starts with 100 000 so'm -> 20 000 order -> 2 000 (10%) deducted -> 98 000
+    const s1 = finance.settleOrderCommission('ord_fin_test_1', 'drv_1', 20000);
+    assert.equal(s1.commission_amount, 2000);
+    assert.equal(s1.driver_amount, 18000);
+    // Idempotent duplicate settlement -> still 98 000
+    finance.settleOrderCommission('ord_fin_test_1', 'drv_1', 20000);
+    assert.equal(finance.getWalletSummary('drv_1').wallet.balance, 98000);
+
+    // 2. Driver drv_2 set to 3 000 so'm (< 5 000 min) -> blocked from orders
+    dbService.db.prepare(`UPDATE driver_wallets SET balance = 3000 WHERE driver_id = 'drv_2'`).run();
+    assert.equal(finOrders.getAvailableOrders('usr_drv_2').length, 0);
+
+    const ord = await finOrders.createOrder('usr_cust_1', {
+      pickupAddress: 'A',
+      dropoffAddress: 'B',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+    });
+    assert.throws(
+      () => finOrders.acceptOrder(ord.id, 'usr_drv_2'),
+      /mablag' yetarli emas/,
+    );
+
+    // 3. Topup 20 000 -> balance becomes 23 000 -> order acceptance restored + reservation works
+    const topup = finance.initiateTopup('usr_drv_2', 20000, 'payme') as any;
+    const afterTopup = finance.confirmTopupCallback(topup.id, 'payme_tx_999', 'confirmed');
+    assert.equal(afterTopup.wallet.balance, 23000);
+    assert.equal(afterTopup.can_accept_orders, true);
+
+    // 4. Accept order -> reserves 10% -> cancel order -> releases reservation with 0 commission
+    const accepted = finOrders.acceptOrder(ord.id, 'usr_drv_2');
+    assert.equal(accepted.status, 'accepted');
+    assert.ok(finance.getWalletSummary('drv_2').wallet.reserved_balance > 0);
+
+    finOrders.transitionStatus(ord.id, 'usr_cust_1', 'customer', 'cancelled');
+    assert.equal(finance.getWalletSummary('drv_2').wallet.reserved_balance, 0);
+    assert.equal(finance.getWalletSummary('drv_2').wallet.balance, 23000);
   });
 });

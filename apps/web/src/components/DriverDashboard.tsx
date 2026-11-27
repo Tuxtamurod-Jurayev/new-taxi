@@ -4,6 +4,7 @@ import { apiFetch, formatSum } from '../lib/api';
 import { playOrderAlert } from '../lib/sound';
 import { Lang, T } from '../i18n/translations';
 import { MIcon } from './MIcon';
+import { DriverFinancePanel } from './DriverFinancePanel';
 import { OrderChatPanel } from './OrderChatPanel';
 import { TaxiMap } from './TaxiMap';
 
@@ -21,8 +22,9 @@ export function DriverDashboard({
   onLogout,
 }: DriverDashboardProps) {
   const t = T[lang];
-  const [view, setView] = useState<'home' | 'orders' | 'tariffs' | 'history' | 'vehicle' | 'cargo'>('home');
+  const [view, setView] = useState<'home' | 'orders' | 'tariffs' | 'history' | 'vehicle' | 'cargo' | 'finance'>('home');
   const [stats, setStats] = useState<any | null>(null);
+  const [walletData, setWalletData] = useState<any | null>(null);
   const [tariffs, setTariffs] = useState<any[]>([]);
   const [availableOrders, setAvailableOrders] = useState<any[]>([]);
   const [availableCargo, setAvailableCargo] = useState<any[]>([]);
@@ -74,7 +76,7 @@ export function DriverDashboard({
 
   async function loadDriverData() {
     try {
-      const [st, avail, mine, tar, crgAvail, crgMine, cfg] = await Promise.all([
+      const [st, avail, mine, tar, crgAvail, crgMine, cfg, wal] = await Promise.all([
         apiFetch('/api/driver/stats'),
         apiFetch('/api/orders/available'),
         apiFetch('/api/orders/my'),
@@ -82,8 +84,10 @@ export function DriverDashboard({
         apiFetch('/api/cargo/available'),
         apiFetch('/api/cargo/my'),
         apiFetch('/api/orders/settings'),
+        apiFetch('/api/finance/wallet'),
       ]);
       setStats(st);
+      setWalletData(wal);
       setVehicleForm({
         brand: st.brand || '',
         model: st.model || '',
@@ -145,12 +149,17 @@ export function DriverDashboard({
       setLiveMeter(payload);
     };
 
+    const onWalletUpdated = (wal: any) => {
+      setWalletData(wal);
+    };
+
     socket.on('order:new', onNewOrder);
     socket.on('order:closed', onOrderClosed);
     socket.on('order:updated', onOrderUpdated);
     socket.on('trip:meter', onTripMeter);
     socket.on('cargo:new', onCargoNew);
     socket.on('cargo:closed', onCargoClosed);
+    socket.on('wallet:updated', onWalletUpdated);
     return () => {
       socket.off('order:new', onNewOrder);
       socket.off('order:closed', onOrderClosed);
@@ -158,6 +167,7 @@ export function DriverDashboard({
       socket.off('trip:meter', onTripMeter);
       socket.off('cargo:new', onCargoNew);
       socket.off('cargo:closed', onCargoClosed);
+      socket.off('wallet:updated', onWalletUpdated);
     };
   }, [socket, settings.sound_enabled, settings.vibration_enabled]);
 
@@ -474,6 +484,27 @@ export function DriverDashboard({
             <span>
               Hujjatlaringiz holati: <b className="uppercase">{stats.verification_status}</b>.
             </span>
+          </div>
+        )}
+
+        {walletData && !walletData.can_accept_orders && (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs space-y-1.5">
+            <div className="font-medium">
+              Hisobingizda mablag&apos; yetarli emas. Buyurtmalarni qabul qilish uchun
+              balansingizni to&apos;ldiring.
+            </div>
+            <button
+              onClick={() => setView('finance')}
+              className="px-3 py-1 rounded bg-rose-600 text-white text-[11px] font-medium cursor-pointer"
+            >
+              Hisobni to‘ldirish
+            </button>
+          </div>
+        )}
+
+        {walletData?.low_balance_warning && (
+          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+            Ogohlantirish: Balansingiz minimal chegaraga ({formatSum(walletData.settings?.minimum_balance)}) yaqinlashmoqda.
           </div>
         )}
 
@@ -796,19 +827,26 @@ export function DriverDashboard({
               </button>
             </div>
 
-            <div className="bg-amber-300/90 border border-amber-300 rounded-lg p-4 shadow-xs flex items-center gap-3.5 text-slate-900">
-              <div className="h-11 w-11 rounded-lg bg-amber-200/80 flex items-center justify-center shrink-0">
-                <MIcon name="account_balance_wallet" className="text-[24px] text-amber-900" />
-              </div>
-              <div>
-                <div className="text-xs font-normal text-amber-950/80">
-                  Balans (Kunlik: {formatSum(stats?.daily_earnings || 0)})
+            <button
+              type="button"
+              onClick={() => setView('finance')}
+              className="w-full text-left bg-amber-300/90 hover:bg-amber-300 border border-amber-300 rounded-lg p-4 shadow-xs flex items-center justify-between gap-3.5 text-slate-900 cursor-pointer transition"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="h-11 w-11 rounded-lg bg-amber-200/80 flex items-center justify-center shrink-0">
+                  <MIcon name="account_balance_wallet" className="text-[24px] text-amber-900" />
                 </div>
-                <div className="text-xl font-semibold tracking-tight">
-                  {new Intl.NumberFormat('uz-UZ').format(stats?.total_earnings || 0)} UZS
+                <div>
+                  <div className="text-xs font-normal text-amber-950/80">
+                    Balans (Mavjud: {formatSum(walletData?.wallet?.available_balance ?? 0)})
+                  </div>
+                  <div className="text-xl font-medium tracking-tight">
+                    {new Intl.NumberFormat('uz-UZ').format(walletData?.wallet?.balance ?? 0)} UZS
+                  </div>
                 </div>
               </div>
-            </div>
+              <MIcon name="chevron_right" className="text-[20px] text-amber-900" />
+            </button>
 
             <div className="grid grid-cols-2 gap-3">
               <button
@@ -849,6 +887,15 @@ export function DriverDashboard({
               </div>
             )}
           </div>
+        ) : view === 'finance' && walletData ? (
+          <DriverFinancePanel
+            walletData={walletData}
+            onBack={() => setView('home')}
+            onUpdated={(wal) => {
+              setWalletData(wal);
+              loadDriverData();
+            }}
+          />
         ) : view === 'vehicle' ? (
           <form
             onSubmit={saveVehicle}

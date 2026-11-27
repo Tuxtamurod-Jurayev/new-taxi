@@ -375,3 +375,77 @@ CREATE INDEX IF NOT EXISTS idx_trip_locations_trip_time ON trip_locations(trip_i
 CREATE INDEX IF NOT EXISTS idx_chat_messages_order_time ON chat_messages(order_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_cargo_orders_status_driver ON cargo_orders(status, driver_id);
 CREATE INDEX IF NOT EXISTS idx_drivers_online_type ON drivers(is_online, is_busy, verification_status, service_type);
+
+
+-- FinTech Module: Driver Wallets, 10% Commission, Reservations & Topups
+CREATE TABLE IF NOT EXISTS driver_wallets (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT UNIQUE NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  balance BIGINT NOT NULL DEFAULT 0,
+  reserved_balance BIGINT NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'UZS',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'frozen')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS driver_transactions (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  wallet_id TEXT NOT NULL REFERENCES driver_wallets(id) ON DELETE CASCADE,
+  order_id TEXT,
+  transaction_type TEXT NOT NULL CHECK (
+    transaction_type IN ('topup', 'commission_deduct', 'admin_credit', 'admin_debit', 'refund', 'commission_adjust')
+  ),
+  amount BIGINT NOT NULL,
+  balance_before BIGINT NOT NULL,
+  balance_after BIGINT NOT NULL,
+  reference_id TEXT,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'completed',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS commission_settings (
+  id TEXT PRIMARY KEY DEFAULT 'default',
+  commission_percentage NUMERIC(5,2) NOT NULL DEFAULT 10,
+  minimum_balance BIGINT NOT NULL DEFAULT 5000,
+  topup_limit BIGINT NOT NULL DEFAULT 5000000,
+  effective_from TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS order_commissions (
+  id TEXT PRIMARY KEY,
+  order_id TEXT UNIQUE NOT NULL,
+  driver_id TEXT NOT NULL REFERENCES drivers(id),
+  order_amount BIGINT NOT NULL,
+  commission_percentage NUMERIC(5,2) NOT NULL,
+  commission_amount BIGINT NOT NULL,
+  driver_amount BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'settled',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_topups (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  amount BIGINT NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('payme', 'click', 'uzum', 'admin')),
+  provider_transaction_id TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'failed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_reservations (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  order_id TEXT UNIQUE NOT NULL,
+  reserved_amount BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved', 'settled', 'released')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_driver_tx_driver_time ON driver_transactions(driver_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_order_commissions_driver ON order_commissions(driver_id, created_at);

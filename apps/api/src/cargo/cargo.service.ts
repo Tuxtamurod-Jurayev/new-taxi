@@ -5,9 +5,11 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DatabaseService, uid } from '../database/database.service';
 import { estimateRoadDistanceKm } from '../common/geo';
+import { FinanceService, INSUFFICIENT_BALANCE_MSG } from '../finance/finance.service';
 import { TaxiGateway } from '../realtime/taxi.gateway';
 
 @Injectable()
@@ -15,6 +17,7 @@ export class CargoService {
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(TaxiGateway) private readonly gateway: TaxiGateway,
+    @Optional() @Inject(FinanceService) private readonly finance?: FinanceService,
   ) {}
 
   getVehicles() {
@@ -147,9 +150,12 @@ export class CargoService {
   getAvailableCargo(userId?: string) {
     if (userId) {
       const driver = this.database.db
-        .prepare(`SELECT service_type, verification_status FROM drivers WHERE user_id = ?`)
-        .get(userId) as { service_type: string; verification_status: string } | undefined;
+        .prepare(`SELECT id, service_type, verification_status FROM drivers WHERE user_id = ?`)
+        .get(userId) as { id: string; service_type: string; verification_status: string } | undefined;
       if (!driver || driver.verification_status !== 'approved' || driver.service_type !== 'cargo') {
+        return [];
+      }
+      if (this.finance && !this.finance.canDriverAcceptOrders(driver.id).allowed) {
         return [];
       }
     }
@@ -201,6 +207,12 @@ export class CargoService {
     if (driver.service_type !== 'cargo') {
       throw new ForbiddenException("Yo'lovchi haydovchisi yuk buyurtmasini ola olmaydi");
     }
+    if (this.finance && !this.finance.canDriverAcceptOrders(driver.id).allowed) {
+      throw new ForbiddenException(INSUFFICIENT_BALANCE_MSG);
+    }
+    const cargoRow = this.database.db
+      .prepare(`SELECT estimated_price FROM cargo_orders WHERE id = ?`)
+      .get(cargoId) as { estimated_price: number } | undefined;
     const res = this.database.db
       .prepare(
         `UPDATE cargo_orders SET driver_id = ?, status = 'accepted', updated_at = datetime('now')
@@ -209,6 +221,9 @@ export class CargoService {
       .run(driver.id, cargoId);
     if (res.changes === 0) {
       throw new ConflictException('Yuk buyurtmasi allaqachon olingan');
+    }
+    if (this.finance && cargoRow) {
+      this.finance.reserveForOrder(driver.id, cargoId, cargoRow.estimated_price);
     }
     const full = this.getCargoDetails(cargoId);
     this.gateway.emitCargoClosed(cargoId, driver.id);
@@ -259,6 +274,9 @@ export class CargoService {
           `UPDATE drivers SET total_trips = total_trips + 1, daily_earnings = daily_earnings + ?, total_earnings = total_earnings + ? WHERE id = ?`,
         )
         .run(cargo.estimated_price, cargo.estimated_price, cargo.driver_id);
+      this.finance?.settleOrderCommission(cargoId, cargo.driver_id, cargo.estimated_price);
+    } else if (status === 'cancelled') {
+      this.finance?.releaseReservation(cargoId);
     }
 
     const full = this.getCargoDetails(cargoId);

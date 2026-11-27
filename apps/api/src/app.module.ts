@@ -10,9 +10,18 @@ import { AdminController } from './admin/admin.controller';
 import { CargoService } from './cargo/cargo.service';
 import { CargoController } from './cargo/cargo.controller';
 import { HealthController } from './health.controller';
+import { FinanceService } from './finance/finance.service';
+import { FinanceController } from './finance/finance.controller';
 
 @Module({
-  providers: [DatabaseService, TaxiGateway, AuthService, OrdersService, CargoService],
+  providers: [
+    DatabaseService,
+    TaxiGateway,
+    AuthService,
+    FinanceService,
+    OrdersService,
+    CargoService,
+  ],
   controllers: [
     HealthController,
     AuthController,
@@ -20,6 +29,7 @@ import { HealthController } from './health.controller';
     DriverController,
     AdminController,
     CargoController,
+    FinanceController,
   ],
 })
 export class AppModule {}

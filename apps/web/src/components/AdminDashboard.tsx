@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Socket } from 'socket.io-client';
 import { apiFetch, formatSum, getToken } from '../lib/api';
+import { AdminFinancePanel } from './AdminFinancePanel';
 import { TaxiMap } from './TaxiMap';
 
 interface AdminDashboardProps {
@@ -20,7 +21,7 @@ interface AdminDashboardProps {
 
 export function AdminDashboard({ socket }: AdminDashboardProps) {
   const [tab, setTab] = useState<
-    'overview' | 'drivers' | 'customers' | 'orders' | 'tariffs' | 'cargo' | 'settings' | 'reports'
+    'overview' | 'finance' | 'drivers' | 'customers' | 'orders' | 'tariffs' | 'cargo' | 'settings' | 'reports'
   >('overview');
   const [dashboard, setDashboard] = useState<any | null>(null);
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -184,6 +185,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       <div className="flex flex-wrap gap-2 border-b border-slate-200/70 pb-3">
         {[
           { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: MapIcon },
+          { id: 'finance', label: 'Moliya & Komissiya', icon: BarChart3 },
           { id: 'drivers', label: 'Haydovchilar', icon: Users },
           { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
           { id: 'orders', label: 'Buyurtmalar', icon: FileText },
@@ -237,6 +239,8 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
           </div>
         </div>
       )}
+
+      {tab === 'finance' && <AdminFinancePanel />}
 
       {tab === 'drivers' && (
         <div className="space-y-4">
