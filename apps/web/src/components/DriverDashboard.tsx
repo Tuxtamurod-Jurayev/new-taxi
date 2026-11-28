@@ -260,13 +260,14 @@ export function DriverDashboard({
     const interval = setInterval(() => {
       const arrivedMs = activeOrder.arrived_at ? Date.parse(activeOrder.arrived_at) : Date.now();
       const freeSec = activeOrder.tariff_snapshot?.free_wait_seconds ?? 60;
-      const ratePerMin = activeOrder.tariff_snapshot?.wait_rate_per_min ?? 500;
+      const ratePerMin = activeOrder.tariff_snapshot?.wait_rate_per_min ?? 3000;
       const elapsedSec = Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000));
       const freeRem = Math.max(0, freeSec - elapsedSec);
       setWaitCountdown(freeRem);
       const billableSec = Math.max(0, elapsedSec - freeSec);
       const paidMin = billableSec > 0 && ratePerMin > 0 ? Math.ceil(billableSec / 60) : 0;
-      setPaidWaitInfo({ minutes: paidMin, charge: paidMin * ratePerMin });
+      const exactCharge = billableSec > 0 && ratePerMin > 0 ? Math.round((billableSec / 60) * ratePerMin) : 0;
+      setPaidWaitInfo({ minutes: paidMin, charge: exactCharge });
     }, 1000);
     return () => clearInterval(interval);
   }, [activeOrder]);
@@ -891,10 +892,6 @@ export function DriverDashboard({
           <DriverFinancePanel
             walletData={walletData}
             onBack={() => setView('home')}
-            onUpdated={(wal) => {
-              setWalletData(wal);
-              loadDriverData();
-            }}
           />
         ) : view === 'vehicle' ? (
           <form

@@ -108,15 +108,17 @@ export function evaluateGpsPoint(
 export function computeWaitingCharge(
   tariff: Pick<TariffSnapshot, 'free_wait_seconds' | 'wait_rate_per_min'>,
   waitingSeconds: number,
-): { paidMinutes: number; waitingFee: number } {
+): { billableWaitSeconds: number; paidMinutes: number; waitingFee: number } {
   const billableWaitSeconds = Math.max(0, waitingSeconds - tariff.free_wait_seconds);
   if (billableWaitSeconds <= 0 || tariff.wait_rate_per_min <= 0) {
-    return { paidMinutes: 0, waitingFee: 0 };
+    return { billableWaitSeconds: 0, paidMinutes: 0, waitingFee: 0 };
   }
   const paidMinutes = Math.ceil(billableWaitSeconds / 60);
+  const waitingFee = Math.round((billableWaitSeconds / 60) * tariff.wait_rate_per_min);
   return {
+    billableWaitSeconds,
     paidMinutes,
-    waitingFee: paidMinutes * tariff.wait_rate_per_min,
+    waitingFee,
   };
 }
 

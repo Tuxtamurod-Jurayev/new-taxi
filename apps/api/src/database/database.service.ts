@@ -85,6 +85,27 @@ export class DatabaseService implements OnModuleInit {
     if (!tripNames.has('idle_wait_charge')) {
       this.db.exec(`ALTER TABLE trips ADD COLUMN idle_wait_charge INTEGER NOT NULL DEFAULT 0`);
     }
+
+    const wsCols = this.db.prepare(`PRAGMA table_info(waiting_sessions)`).all() as Array<{ name: string }>;
+    const wsNames = new Set(wsCols.map((c) => c.name));
+    if (!wsNames.has('driver_id')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN driver_id TEXT`);
+    }
+    if (!wsNames.has('customer_id')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN customer_id TEXT`);
+    }
+    if (!wsNames.has('free_wait_started_at')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN free_wait_started_at TEXT`);
+    }
+    if (!wsNames.has('paid_wait_started_at')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN paid_wait_started_at TEXT`);
+    }
+    if (!wsNames.has('billable_wait_seconds')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN billable_wait_seconds INTEGER NOT NULL DEFAULT 0`);
+    }
+    if (!wsNames.has('status')) {
+      this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`);
+    }
   }
 
   private createSchema() {
@@ -310,12 +331,18 @@ export class DatabaseService implements OnModuleInit {
       CREATE TABLE IF NOT EXISTS waiting_sessions (
         id TEXT PRIMARY KEY,
         order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        driver_id TEXT,
+        customer_id TEXT,
         arrived_at TEXT NOT NULL DEFAULT (datetime('now')),
+        free_wait_started_at TEXT,
         free_wait_seconds INTEGER NOT NULL DEFAULT 60,
-        wait_rate_per_min INTEGER NOT NULL DEFAULT 500,
+        paid_wait_started_at TEXT,
+        wait_rate_per_min INTEGER NOT NULL DEFAULT 3000,
         ended_at TEXT,
+        billable_wait_seconds INTEGER NOT NULL DEFAULT 0,
         paid_minutes INTEGER NOT NULL DEFAULT 0,
-        total_charge INTEGER NOT NULL DEFAULT 0
+        total_charge INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active'
       );
 
       CREATE TABLE IF NOT EXISTS waiting_charges (
@@ -508,6 +535,42 @@ export class DatabaseService implements OnModuleInit {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS customer_debts (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        original_amount INTEGER NOT NULL,
+        paid_amount INTEGER NOT NULL DEFAULT 0,
+        remaining_amount INTEGER NOT NULL,
+        debt_reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unpaid',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        paid_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_compensations (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        compensation_amount INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        settled_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS debt_transactions (
+        id TEXT PRIMARY KEY,
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        debt_id TEXT NOT NULL REFERENCES customer_debts(id) ON DELETE CASCADE,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        transaction_type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        payment_reference TEXT,
+        status TEXT NOT NULL DEFAULT 'completed',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE INDEX IF NOT EXISTS idx_orders_status_driver ON orders(status, driver_id);
       CREATE INDEX IF NOT EXISTS idx_orders_customer_status ON orders(customer_id, status);
       CREATE INDEX IF NOT EXISTS idx_trip_locations_trip_time ON trip_locations(trip_id, recorded_at);
@@ -516,6 +579,8 @@ export class DatabaseService implements OnModuleInit {
       CREATE INDEX IF NOT EXISTS idx_drivers_online_type ON drivers(is_online, is_busy, verification_status, service_type);
       CREATE INDEX IF NOT EXISTS idx_driver_tx_driver_time ON driver_transactions(driver_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_order_commissions_driver ON order_commissions(driver_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_customer_debts_cust_status ON customer_debts(customer_id, status);
+      CREATE INDEX IF NOT EXISTS idx_driver_comp_driver_status ON driver_compensations(driver_id, status);
     `);
   }
 
@@ -629,12 +694,12 @@ export class DatabaseService implements OnModuleInit {
       )
       .run();
 
-    // 6. Tariffs (Standart: 2km = 5000, +1400/km, wait 500/min, idle 800/min; Komfort: +1000+ higher)
+    // 6. Tariffs (Standart: 2km=5000, +1400/km, wait 3000/min (50/s); Komfort: 2km=6000, +2400/km, wait 4500/min (75/s))
     this.db
       .prepare(
         `INSERT INTO tariffs (id, name, zone, base_fare, included_km, per_km_rate, min_fare, free_wait_seconds, wait_rate_per_min, idle_wait_rate_per_min, cancel_fee, is_active)
-         VALUES ('tar_standard', 'Standart', 'Toshkent', 5000, 2, 1400, 5000, 60, 500, 800, 0, 1),
-                ('tar_comfort', 'Komfort', 'Toshkent', 6000, 2, 2400, 6000, 60, 1500, 1800, 3000, 1)`,
+         VALUES ('tar_standard', 'Standart', 'Toshkent', 5000, 2, 1400, 5000, 60, 3000, 3000, 0, 1),
+                ('tar_comfort', 'Komfort', 'Toshkent', 6000, 2, 2400, 6000, 60, 4500, 4500, 3000, 1)`,
       )
       .run();
 

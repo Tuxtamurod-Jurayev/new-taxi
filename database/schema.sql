@@ -449,3 +449,44 @@ CREATE TABLE IF NOT EXISTS wallet_reservations (
 
 CREATE INDEX IF NOT EXISTS idx_driver_tx_driver_time ON driver_transactions(driver_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_order_commissions_driver ON order_commissions(driver_id, created_at);
+
+
+-- Customer Debts, Driver Compensations & Second-by-Second Waiting Extensions
+CREATE TABLE IF NOT EXISTS customer_debts (
+  id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  original_amount BIGINT NOT NULL,
+  paid_amount BIGINT NOT NULL DEFAULT 0,
+  remaining_amount BIGINT NOT NULL,
+  debt_reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid', 'paid', 'waived')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  paid_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS driver_compensations (
+  id TEXT PRIMARY KEY,
+  driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  order_id TEXT UNIQUE NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  compensation_amount BIGINT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'settled', 'cancelled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  settled_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS debt_transactions (
+  id TEXT PRIMARY KEY,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+  debt_id TEXT NOT NULL REFERENCES customer_debts(id) ON DELETE CASCADE,
+  order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  transaction_type TEXT NOT NULL,
+  amount BIGINT NOT NULL,
+  payment_reference TEXT,
+  status TEXT NOT NULL DEFAULT 'completed',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_debts_cust_status ON customer_debts(customer_id, status);
+CREATE INDEX IF NOT EXISTS idx_driver_comp_driver_status ON driver_compensations(driver_id, status);

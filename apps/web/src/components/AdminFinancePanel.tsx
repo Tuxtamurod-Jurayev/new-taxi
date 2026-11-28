@@ -15,11 +15,16 @@ export function AdminFinancePanel() {
     'admin_credit',
   );
   const [adjustReason, setAdjustReason] = useState('');
+  const [debtsData, setDebtsData] = useState<any | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
   async function load() {
-    const res = await apiFetch('/api/finance/admin/dashboard');
+    const [res, debtsRes] = await Promise.all([
+      apiFetch('/api/finance/admin/dashboard'),
+      apiFetch('/api/finance/admin/debts').catch(() => null),
+    ]);
     setData(res);
+    if (debtsRes) setDebtsData(debtsRes);
     if (res.settings) {
       setSettings({
         commission_percentage: res.settings.commission_percentage,
@@ -254,6 +259,74 @@ export function AdminFinancePanel() {
           </table>
         </div>
       </div>
+
+      {debtsData && (
+        <div className="bg-white border border-slate-200/70 rounded-lg p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-medium text-sm text-slate-900">
+              Mijoz kutish qarzlari va haydovchi kompensatsiyalari ({debtsData.debts.length})
+            </span>
+            <span className="text-xs text-slate-500">
+              Ochiq qarz: {formatSum(debtsData.kpis.totalUnpaid)} • To‘langan:{' '}
+              {formatSum(debtsData.kpis.totalPaid)}
+            </span>
+          </div>
+          <div className="overflow-x-auto max-h-64">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200/70">
+                <tr>
+                  <th className="p-2.5">Mijoz</th>
+                  <th className="p-2.5">Haydovchi</th>
+                  <th className="p-2.5">Kutish</th>
+                  <th className="p-2.5">Qarz</th>
+                  <th className="p-2.5">Holat</th>
+                  <th className="p-2.5">Amal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {debtsData.debts.map((d: any) => (
+                  <tr key={d.id}>
+                    <td className="p-2.5 font-medium text-slate-900">
+                      {d.customer_first_name} {d.customer_last_name}
+                    </td>
+                    <td className="p-2.5 text-slate-600">
+                      {d.driver_first_name} {d.driver_last_name}
+                    </td>
+                    <td className="p-2.5 text-slate-600">
+                      {d.billable_wait_seconds ?? 0} s ({formatSum(d.rate_per_min ?? 0)}/daq)
+                    </td>
+                    <td className="p-2.5 font-medium text-rose-600">
+                      {formatSum(d.remaining_amount)} / {formatSum(d.original_amount ?? d.amount ?? 0)}
+                    </td>
+                    <td className="p-2.5 text-slate-600">{d.status}</td>
+                    <td className="p-2.5">
+                      {d.status === 'unpaid' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(`/api/finance/admin/debts/${d.id}/adjust`, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                action: 'waive',
+                                reason: 'Administrator tomonidan bekor qilindi',
+                              }),
+                            });
+                            setMsg('Mijoz qarzi bekor qilindi.');
+                            load();
+                          }}
+                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        >
+                          Qarzni kechish
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

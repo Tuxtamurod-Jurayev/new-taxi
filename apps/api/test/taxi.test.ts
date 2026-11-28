@@ -5,6 +5,7 @@ import { AuthService, normalizePhone } from '../src/auth/auth.service';
 import { OrdersService } from '../src/orders/orders.service';
 import { CargoService } from '../src/cargo/cargo.service';
 import { FinanceService } from '../src/finance/finance.service';
+import { FinanceController } from '../src/finance/finance.controller';
 import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
 
 function createMockGateway() {
@@ -360,12 +361,21 @@ describe('Yagona Taxi Core Business Logic', () => {
     });
     assert.throws(
       () => finOrders.acceptOrder(ord.id, 'usr_drv_2'),
-      /mablag' yetarli emas/,
+      /mablag‘ yetarli emas/,
     );
 
-    // 3. Topup 20 000 -> balance becomes 23 000 -> order acceptance restored + reservation works
-    const topup = finance.initiateTopup('usr_drv_2', 20000, 'payme') as any;
-    const afterTopup = finance.confirmTopupCallback(topup.id, 'payme_tx_999', 'confirmed');
+    // 3. Driver self-topup is strictly blocked; Admin topup 20 000 -> balance becomes 23 000 -> order acceptance restored
+    const finController = new FinanceController(finance, dbService);
+    assert.throws(() => finController.initiateTopup(), /faqat administrator/);
+    assert.throws(() => finController.confirmTopupCallback(), /faqat administrator/);
+
+    const afterTopup = finance.adminAdjustBalance(
+      'usr_admin',
+      'drv_2',
+      20000,
+      'admin_credit',
+      'Kassa orqali to‘ldirish',
+    );
     assert.equal(afterTopup.wallet.balance, 23000);
     assert.equal(afterTopup.can_accept_orders, true);
 
@@ -377,5 +387,96 @@ describe('Yagona Taxi Core Business Logic', () => {
     finOrders.transitionStatus(ord.id, 'usr_cust_1', 'customer', 'cancelled');
     assert.equal(finance.getWalletSummary('drv_2').wallet.reserved_balance, 0);
     assert.equal(finance.getWalletSummary('drv_2').wallet.balance, 23000);
+  });
+
+  it('Waiting & Debt: second-by-second math (3000 & 4500), free cancel, paid cancel -> debt -> blocks order -> pay settles driver compensation', async () => {
+    const gateway = createMockGateway();
+    const finance = new FinanceService(dbService, gateway);
+    const finOrders = new OrdersService(dbService, gateway, finance);
+
+    // 1. Second-by-second math for 3000 so'm/min (50 so'm/sec)
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 3000 }, 60).waitingFee, 0);
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 3000 }, 61).waitingFee, 50);
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 3000 }, 141).waitingFee, 4050); // 81s
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 3000 }, 150).waitingFee, 4500); // 90s
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 3000 }, 180).waitingFee, 6000); // 120s
+
+    // 2. Second-by-second math for 4500 so'm/min (75 so'm/sec)
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 4500 }, 61).waitingFee, 75);
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 4500 }, 70).waitingFee, 750);
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 4500 }, 141).waitingFee, 6075); // 81s
+    assert.equal(computeWaitingCharge({ free_wait_seconds: 60, wait_rate_per_min: 4500 }, 150).waitingFee, 6750); // 90s
+
+    // 3. Cancel within 60s free wait -> 0 debt
+    const freeOrd = await finOrders.createOrder('usr_cust_1', {
+      pickupAddress: 'A',
+      dropoffAddress: 'B',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+      tariffId: 'tar_standard',
+    });
+    finOrders.acceptOrder(freeOrd.id, 'usr_drv_1');
+    finOrders.transitionStatus(freeOrd.id, 'usr_drv_1', 'driver', 'arrived');
+    finOrders.transitionStatus(freeOrd.id, 'usr_cust_1', 'customer', 'cancelled');
+    assert.equal(finance.getCustomerDebtsByUserId('usr_cust_1').total_unpaid, 0);
+
+    // 4. Cancel after 60s free wait (141s total -> 81s billable @ 3000/min = 4050 so'm)
+    const debtOrd = await finOrders.createOrder('usr_cust_1', {
+      pickupAddress: 'A',
+      dropoffAddress: 'B',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+      tariffId: 'tar_standard',
+    });
+    finOrders.acceptOrder(debtOrd.id, 'usr_drv_1');
+    finOrders.transitionStatus(debtOrd.id, 'usr_drv_1', 'driver', 'arrived');
+    const arrived141sAgo = new Date(Date.now() - 141 * 1000).toISOString();
+    dbService.db.prepare(`UPDATE orders SET arrived_at = ? WHERE id = ?`).run(arrived141sAgo, debtOrd.id);
+
+    finOrders.transitionStatus(debtOrd.id, 'usr_cust_1', 'customer', 'cancelled');
+    const debtsAfterCancel = finance.getCustomerDebtsByUserId('usr_cust_1');
+    assert.ok(debtsAfterCancel.total_unpaid >= 4050);
+
+    // 5. Customer with unpaid debt is blocked from creating a new order
+    await assert.rejects(
+      () =>
+        finOrders.createOrder('usr_cust_1', {
+          pickupAddress: 'A',
+          dropoffAddress: 'B',
+          pickupLat: 41.3111,
+          pickupLng: 69.2797,
+          dropoffLat: 41.3265,
+          dropoffLng: 69.2345,
+        }),
+      /kutish qarzi mavjud/,
+    );
+
+    // 6. Customer pays debt -> driver receives 100% compensation (no 10% commission deducted) & customer can order again
+    const drvBalBefore = finance.getWalletSummary('drv_1').wallet.balance;
+    const payRes = finance.payCustomerDebtsByUserId('usr_cust_1', { paymentMethod: 'card' });
+    assert.equal(payRes.total_unpaid, 0);
+    assert.equal(payRes.paid_total, debtsAfterCancel.total_unpaid);
+
+    const drvBalAfter = finance.getWalletSummary('drv_1').wallet.balance;
+    assert.equal(drvBalAfter, drvBalBefore + debtsAfterCancel.total_unpaid);
+
+    // 7. Driver cancelling after waiting -> 0 customer debt
+    const drvCancelOrd = await finOrders.createOrder('usr_cust_1', {
+      pickupAddress: 'A',
+      dropoffAddress: 'B',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+    });
+    finOrders.acceptOrder(drvCancelOrd.id, 'usr_drv_1');
+    finOrders.transitionStatus(drvCancelOrd.id, 'usr_drv_1', 'driver', 'arrived');
+    dbService.db.prepare(`UPDATE orders SET arrived_at = ? WHERE id = ?`).run(arrived141sAgo, drvCancelOrd.id);
+    finOrders.transitionStatus(drvCancelOrd.id, 'usr_drv_1', 'driver', 'cancelled');
+    assert.equal(finance.getCustomerDebtsByUserId('usr_cust_1').total_unpaid, 0);
   });
 });

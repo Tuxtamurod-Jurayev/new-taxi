@@ -10,7 +10,7 @@ import { DatabaseService, uid } from '../database/database.service';
 import { TaxiGateway } from '../realtime/taxi.gateway';
 
 export const INSUFFICIENT_BALANCE_MSG =
-  "Hisobingizda mablag' yetarli emas. Buyurtmalarni qabul qilish uchun balansingizni to'ldiring.";
+  'Hisobingizda mablag‘ yetarli emas. Hisobingizni to‘ldirish uchun taxi park administratoriga murojaat qiling.';
 
 @Injectable()
 export class FinanceService {
@@ -101,15 +101,36 @@ export class FinanceService {
       )
       .get(driverId) as any;
 
+    const todayCommission = (
+      this.database.db
+        .prepare(
+          `SELECT COALESCE(SUM(commission_amount), 0) as s
+           FROM order_commissions WHERE driver_id = ? AND date(created_at) = date('now')`,
+        )
+        .get(driverId) as { s: number }
+    ).s;
+
+    const monthlyCommission = (
+      this.database.db
+        .prepare(
+          `SELECT COALESCE(SUM(commission_amount), 0) as s
+           FROM order_commissions WHERE driver_id = ? AND created_at >= datetime('now', '-30 days')`,
+        )
+        .get(driverId) as { s: number }
+    ).s;
+
+    const totalCompensation = (
+      this.database.db
+        .prepare(
+          `SELECT COALESCE(SUM(compensation_amount), 0) as s
+           FROM driver_compensations WHERE driver_id = ? AND status = 'settled'`,
+        )
+        .get(driverId) as { s: number }
+    ).s;
+
     const transactions = this.database.db
       .prepare(
         `SELECT * FROM driver_transactions WHERE driver_id = ? ORDER BY created_at DESC LIMIT 50`,
-      )
-      .all(driverId);
-
-    const topups = this.database.db
-      .prepare(
-        `SELECT * FROM wallet_topups WHERE driver_id = ? ORDER BY created_at DESC LIMIT 20`,
       )
       .all(driverId);
 
@@ -130,10 +151,12 @@ export class FinanceService {
         daily_earnings: driver.daily_earnings,
         total_trips: driver.total_trips,
         total_commission_paid: Number(agg?.total_commission_paid || 0),
+        today_commission: Number(todayCommission || 0),
+        monthly_commission: Number(monthlyCommission || 0),
         total_driver_net: Number(agg?.total_driver_net || 0),
+        total_compensation: Number(totalCompensation || 0),
       },
       transactions,
-      topups,
     };
   }
 
@@ -644,5 +667,330 @@ export class FinanceService {
       wallets,
       transactions,
     };
+  }
+
+  getCustomerUnpaidDebtTotal(customerId: string): number {
+    const row = this.database.db
+      .prepare(
+        `SELECT COALESCE(SUM(remaining_amount), 0) as total
+         FROM customer_debts
+         WHERE customer_id = ? AND status IN ('unpaid', 'partially_paid') AND remaining_amount > 0`,
+      )
+      .get(customerId) as { total: number } | undefined;
+    return Number(row?.total || 0);
+  }
+
+  getCustomerDebtsByUserId(userId: string) {
+    const customer = this.database.db
+      .prepare(`SELECT id FROM customers WHERE user_id = ?`)
+      .get(userId) as { id: string } | undefined;
+    if (!customer) {
+      return { total_unpaid: 0, debts: [], transactions: [] };
+    }
+
+    const debts = this.database.db
+      .prepare(
+        `SELECT cd.*, o.pickup_address, o.dropoff_address, o.created_at as order_created_at
+         FROM customer_debts cd
+         LEFT JOIN orders o ON o.id = cd.order_id
+         WHERE cd.customer_id = ?
+         ORDER BY cd.created_at DESC`,
+      )
+      .all(customer.id) as any[];
+
+    const transactions = this.database.db
+      .prepare(
+        `SELECT * FROM debt_transactions WHERE customer_id = ? ORDER BY created_at DESC LIMIT 30`,
+      )
+      .all(customer.id);
+
+    const totalUnpaid = this.getCustomerUnpaidDebtTotal(customer.id);
+    return {
+      total_unpaid: totalUnpaid,
+      debts,
+      transactions,
+    };
+  }
+
+  recordWaitingCancellationDebt(params: {
+    orderId: string;
+    customerId: string;
+    driverId: string;
+    billableWaitSeconds: number;
+    ratePerMin: number;
+    amount: number;
+    reason: string;
+  }) {
+    if (params.amount <= 0) return null;
+    const db = this.database.db;
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      const existing = db
+        .prepare(`SELECT * FROM customer_debts WHERE order_id = ?`)
+        .get(params.orderId) as any;
+      if (existing) {
+        db.exec('COMMIT;');
+        return existing;
+      }
+
+      const debtId = uid('cdebt');
+      db.prepare(
+        `INSERT INTO customer_debts (id, customer_id, order_id, original_amount, paid_amount, remaining_amount, debt_reason, status)
+         VALUES (?, ?, ?, ?, 0, ?, ?, 'unpaid')`,
+      ).run(
+        debtId,
+        params.customerId,
+        params.orderId,
+        params.amount,
+        params.amount,
+        params.reason,
+      );
+
+      db.prepare(
+        `INSERT OR IGNORE INTO driver_compensations (id, driver_id, customer_id, order_id, compensation_amount, status)
+         VALUES (?, ?, ?, ?, ?, 'pending')`,
+      ).run(
+        uid('dcomp'),
+        params.driverId,
+        params.customerId,
+        params.orderId,
+        params.amount,
+      );
+
+      db.exec('COMMIT;');
+      return db.prepare(`SELECT * FROM customer_debts WHERE id = ?`).get(debtId);
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  payCustomerDebtsByUserId(
+    userId: string,
+    body?: { debtId?: string; paymentMethod?: string },
+  ) {
+    const db = this.database.db;
+    const customer = db
+      .prepare(`SELECT id FROM customers WHERE user_id = ?`)
+      .get(userId) as { id: string } | undefined;
+    if (!customer) throw new NotFoundException('Mijoz profili topilmadi');
+
+    db.exec('BEGIN IMMEDIATE;');
+    const affectedDriverIds = new Set<string>();
+    let paidTotal = 0;
+    try {
+      const debts = body?.debtId
+        ? (db
+            .prepare(
+              `SELECT * FROM customer_debts
+               WHERE id = ? AND customer_id = ? AND status IN ('unpaid', 'partially_paid') AND remaining_amount > 0`,
+            )
+            .all(body.debtId, customer.id) as any[])
+        : (db
+            .prepare(
+              `SELECT * FROM customer_debts
+               WHERE customer_id = ? AND status IN ('unpaid', 'partially_paid') AND remaining_amount > 0`,
+            )
+            .all(customer.id) as any[]);
+
+      if (!debts.length) {
+        throw new BadRequestException("To‘lash uchun ochiq qarz topilmadi");
+      }
+
+      const method = body?.paymentMethod || 'card';
+      for (const debt of debts) {
+        const payAmount = Number(debt.remaining_amount);
+        paidTotal += payAmount;
+
+        db.prepare(
+          `UPDATE customer_debts
+           SET paid_amount = paid_amount + ?, remaining_amount = 0, status = 'paid', paid_at = datetime('now')
+           WHERE id = ?`,
+        ).run(payAmount, debt.id);
+
+        db.prepare(
+          `INSERT INTO debt_transactions (id, customer_id, debt_id, order_id, transaction_type, amount, payment_reference, status)
+           VALUES (?, ?, ?, ?, 'payment', ?, ?, 'completed')`,
+        ).run(
+          uid('dtx'),
+          customer.id,
+          debt.id,
+          debt.order_id,
+          payAmount,
+          `${method}_${Date.now()}`,
+        );
+
+        const comp = db
+          .prepare(
+            `SELECT * FROM driver_compensations WHERE order_id = ? AND status = 'pending'`,
+          )
+          .get(debt.order_id) as any;
+
+        if (comp && Number(comp.compensation_amount) > 0) {
+          const wallet = this.ensureWallet(comp.driver_id);
+          const before = Number(wallet.balance);
+          const after = before + Number(comp.compensation_amount);
+
+          db.prepare(
+            `UPDATE driver_wallets SET balance = ?, updated_at = datetime('now') WHERE id = ?`,
+          ).run(after, wallet.id);
+
+          db.prepare(
+            `INSERT INTO driver_transactions (id, wallet_id, driver_id, order_id, transaction_type, amount, balance_before, balance_after, description, status)
+             VALUES (?, ?, ?, ?, 'compensation', ?, ?, ?, ?, 'completed')`,
+          ).run(
+            uid('tx'),
+            wallet.id,
+            comp.driver_id,
+            comp.order_id,
+            Number(comp.compensation_amount),
+            before,
+            after,
+            `Mijoz bekor qilgan kutish kompensatsiyasi (${comp.order_id})`,
+          );
+
+          db.prepare(
+            `UPDATE driver_compensations SET status = 'settled', settled_at = datetime('now') WHERE id = ?`,
+          ).run(comp.id);
+
+          affectedDriverIds.add(comp.driver_id);
+        }
+      }
+
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    for (const driverId of affectedDriverIds) {
+      this.emitWalletToDriver(driverId);
+    }
+
+    return {
+      paid_total: paidTotal,
+      ...this.getCustomerDebtsByUserId(userId),
+    };
+  }
+
+  getAdminDebtsDashboard() {
+    const db = this.database.db;
+    const debts = db
+      .prepare(
+        `SELECT cd.*,
+                cu.first_name as customer_first_name, cu.last_name as customer_last_name, cu.phone as customer_phone,
+                du.first_name as driver_first_name, du.last_name as driver_last_name,
+                ws.billable_wait_seconds, ws.wait_rate_per_min as rate_per_min
+         FROM customer_debts cd
+         JOIN customers c ON c.id = cd.customer_id
+         JOIN users cu ON cu.id = c.user_id
+         LEFT JOIN driver_compensations dc ON dc.order_id = cd.order_id
+         LEFT JOIN drivers d ON d.id = dc.driver_id
+         LEFT JOIN users du ON du.id = d.user_id
+         LEFT JOIN waiting_sessions ws ON ws.order_id = cd.order_id
+         ORDER BY cd.created_at DESC LIMIT 100`,
+      )
+      .all() as any[];
+
+    const compensations = db
+      .prepare(
+        `SELECT dc.*,
+                du.first_name as driver_first_name, du.last_name as driver_last_name,
+                cu.first_name as customer_first_name, cu.last_name as customer_last_name
+         FROM driver_compensations dc
+         JOIN drivers d ON d.id = dc.driver_id
+         JOIN users du ON du.id = d.user_id
+         JOIN customers c ON c.id = dc.customer_id
+         JOIN users cu ON cu.id = c.user_id
+         ORDER BY dc.created_at DESC LIMIT 100`,
+      )
+      .all() as any[];
+
+    const totalUnpaid = (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) as s FROM customer_debts WHERE status IN ('unpaid', 'partially_paid')`,
+        )
+        .get() as { s: number }
+    ).s;
+    const totalPaid = (
+      db
+        .prepare(`SELECT COALESCE(SUM(paid_amount), 0) as s FROM customer_debts`)
+        .get() as { s: number }
+    ).s;
+    const totalSettledComp = (
+      db
+        .prepare(`SELECT COALESCE(SUM(compensation_amount), 0) as s FROM driver_compensations WHERE status = 'settled'`)
+        .get() as { s: number }
+    ).s;
+
+    return {
+      kpis: {
+        totalUnpaid,
+        totalPaid,
+        totalSettledComp,
+      },
+      debts,
+      compensations,
+    };
+  }
+
+  adminAdjustDebt(
+    adminUserId: string,
+    debtId: string,
+    body: { action: 'waive' | 'adjust'; newAmount?: number; reason: string },
+  ) {
+    if (!body?.reason || !body.reason.trim()) {
+      throw new BadRequestException('Sabab kiritilishi shart');
+    }
+
+    const db = this.database.db;
+    const debt = db.prepare(`SELECT * FROM customer_debts WHERE id = ?`).get(debtId) as any;
+    if (!debt) throw new NotFoundException('Qarz yozuvi topilmadi');
+    if (debt.status === 'paid') {
+      throw new BadRequestException("Allaqachon to‘langan qarzni o‘zgartirib bo‘lmaydi");
+    }
+
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      if (body.action === 'waive') {
+        db.prepare(
+          `UPDATE customer_debts
+           SET remaining_amount = 0, status = 'waived'
+           WHERE id = ?`,
+        ).run(debtId);
+        db.prepare(
+          `UPDATE driver_compensations SET status = 'cancelled' WHERE order_id = ? AND status = 'pending'`,
+        ).run(debt.order_id);
+      } else {
+        const nextRemaining = Math.max(0, Math.round(Number(body.newAmount ?? 0)));
+        const nextStatus = nextRemaining === 0 ? 'waived' : 'unpaid';
+        db.prepare(
+          `UPDATE customer_debts
+           SET remaining_amount = ?, original_amount = paid_amount + ?, status = ?
+           WHERE id = ?`,
+        ).run(nextRemaining, nextRemaining, nextStatus, debtId);
+        db.prepare(
+          `UPDATE driver_compensations SET compensation_amount = ?, status = ? WHERE order_id = ? AND status = 'pending'`,
+        ).run(nextRemaining, nextRemaining === 0 ? 'cancelled' : 'pending', debt.order_id);
+      }
+
+      db.prepare(
+        `INSERT INTO admin_logs (id, admin_id, action, target_type, target_id, details)
+         VALUES (?, ?, ?, 'customer_debt', ?, ?)`,
+      ).run(
+        uid('alog'),
+        adminUserId,
+        body.action === 'waive' ? 'waive_customer_debt' : 'adjust_customer_debt',
+        debtId,
+        body.reason.trim(),
+      );
+
+      db.exec('COMMIT;');
+      return db.prepare(`SELECT * FROM customer_debts WHERE id = ?`).get(debtId);
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 }

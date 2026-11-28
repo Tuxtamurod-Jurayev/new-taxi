@@ -73,10 +73,14 @@ export function CustomerDashboard({
     durationSeconds: number;
   } | null>(null);
   const [waitCountdown, setWaitCountdown] = useState<number>(60);
-  const [paidWaitInfo, setPaidWaitInfo] = useState<{ minutes: number; charge: number }>({
+  const [paidWaitInfo, setPaidWaitInfo] = useState<{ minutes: number; seconds: number; charge: number }>({
     minutes: 0,
+    seconds: 0,
     charge: 0,
   });
+  const [customerDebt, setCustomerDebt] = useState<{ total_unpaid: number; debts: any[] } | null>(
+    null,
+  );
   const [tripElapsedSec, setTripElapsedSec] = useState<number>(0);
   const [ratingScore, setRatingScore] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
@@ -110,14 +114,16 @@ export function CustomerDashboard({
 
   async function loadInitial() {
     try {
-      const [tarData, nearData, myOrders] = await Promise.all([
+      const [tarData, nearData, myOrders, debtData] = await Promise.all([
         apiFetch('/api/orders/tariffs'),
         apiFetch(`/api/orders/nearby-drivers?lat=${pickup.lat}&lng=${pickup.lng}`),
         apiFetch('/api/orders/my'),
+        apiFetch('/api/finance/customer/debts').catch(() => null),
       ]);
       setTariffs(tarData);
       setNearbyDrivers(nearData);
       setOrders(myOrders);
+      if (debtData) setCustomerDebt(debtData);
       const current = myOrders.find(
         (o: any) => !['completed', 'cancelled'].includes(o.status),
       );
@@ -228,13 +234,14 @@ export function CustomerDashboard({
     const interval = setInterval(() => {
       const arrivedMs = activeOrder.arrived_at ? Date.parse(activeOrder.arrived_at) : Date.now();
       const freeSec = activeOrder.tariff_snapshot?.free_wait_seconds ?? 60;
-      const ratePerMin = activeOrder.tariff_snapshot?.wait_rate_per_min ?? 500;
+      const ratePerMin = activeOrder.tariff_snapshot?.wait_rate_per_min ?? 3000;
       const elapsedSec = Math.max(0, Math.floor((Date.now() - arrivedMs) / 1000));
       const freeRem = Math.max(0, freeSec - elapsedSec);
       setWaitCountdown(freeRem);
       const billableSec = Math.max(0, elapsedSec - freeSec);
       const paidMin = billableSec > 0 && ratePerMin > 0 ? Math.ceil(billableSec / 60) : 0;
-      setPaidWaitInfo({ minutes: paidMin, charge: paidMin * ratePerMin });
+      const exactCharge = billableSec > 0 && ratePerMin > 0 ? Math.round((billableSec / 60) * ratePerMin) : 0;
+      setPaidWaitInfo({ minutes: paidMin, seconds: billableSec, charge: exactCharge });
     }, 1000);
     return () => clearInterval(interval);
   }, [activeOrder]);
@@ -758,9 +765,47 @@ export function CustomerDashboard({
                   ))}
                 </div>
 
+                {customerDebt && customerDebt.total_unpaid > 0 && (
+                  <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2 text-xs">
+                    <div className="font-medium text-rose-800">
+                      To‘lanmagan kutish qarzingiz mavjud: {formatSum(customerDebt.total_unpaid)}
+                    </div>
+                    <div className="text-[11px] text-rose-700">
+                      Yangi buyurtma berishdan oldin haydovchi kutish kompensatsiyasini to‘lang.
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          const res = await apiFetch('/api/finance/customer/debts/pay', {
+                            method: 'POST',
+                            body: JSON.stringify({ paymentMethod: 'card' }),
+                          });
+                          setCustomerDebt(res);
+                        } catch (e: any) {
+                          setError(e.message);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                      className="w-full py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      Qarzni to‘lash ({formatSum(customerDebt.total_unpaid)})
+                    </button>
+                  </div>
+                )}
+
                 <button
                   onClick={handleCreateOrder}
-                  disabled={busy || !pickup.address || (!openTrip && !dropoff.address)}
+                  disabled={
+                    busy ||
+                    !pickup.address ||
+                    (!openTrip && !dropoff.address) ||
+                    Boolean(customerDebt && customerDebt.total_unpaid > 0)
+                  }
                   className="w-full py-3 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-medium text-sm shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   {t.orderTaxi}
@@ -841,9 +886,9 @@ export function CustomerDashboard({
                         <div className="flex items-center justify-between text-xs text-rose-700 font-medium bg-rose-50 px-2.5 py-1.5 rounded border border-rose-200">
                           <span className="flex items-center gap-1">
                             <MIcon name="timer" className="text-[15px]" />
-                            Pullik kutish ({paidWaitInfo.minutes} daq)
+                            Pullik kutish ({paidWaitInfo.seconds} soniya)
                           </span>
-                          <span className="font-semibold">{formatSum(paidWaitInfo.charge)}</span>
+                          <span className="font-medium">{formatSum(paidWaitInfo.charge)}</span>
                         </div>
                       )}
                     </div>

@@ -288,6 +288,15 @@ export class OrdersService {
       throw new ConflictException('Sizda hozirda faol buyurtma mavjud');
     }
 
+    if (this.finance) {
+      const unpaidDebt = this.finance.getCustomerUnpaidDebtTotal(customer.id);
+      if (unpaidDebt > 0) {
+        throw new ForbiddenException(
+          `Sizda to‘lanmagan kutish qarzi mavjud (${unpaidDebt.toLocaleString('uz-UZ')} so‘m). Yangi buyurtma berishdan oldin qarzni to‘lang.`,
+        );
+      }
+    }
+
     const isOpenTrip = body.destinationType === 'open_trip';
     const tariff = (this.database.db
       .prepare(`SELECT * FROM tariffs WHERE id = ? AND is_active = 1`)
@@ -589,12 +598,15 @@ export class OrdersService {
 
       this.database.db
         .prepare(
-          `INSERT OR IGNORE INTO waiting_sessions (id, order_id, arrived_at, free_wait_seconds, wait_rate_per_min)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT OR IGNORE INTO waiting_sessions (id, order_id, driver_id, customer_id, arrived_at, free_wait_started_at, free_wait_seconds, wait_rate_per_min, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')`,
         )
         .run(
           uid('ws'),
           orderId,
+          order.driver_id,
+          order.customer_id,
+          nowIso,
           nowIso,
           tariff.free_wait_seconds,
           tariff.wait_rate_per_min,
@@ -657,11 +669,24 @@ export class OrdersService {
         .get(orderId) as { id: string } | undefined;
 
       if (waitSession) {
+        const paidWaitStartedAt =
+          waitCalc.billableWaitSeconds > 0 && order.arrived_at
+            ? new Date(Date.parse(order.arrived_at) + tariff.free_wait_seconds * 1000).toISOString()
+            : null;
         this.database.db
           .prepare(
-            `UPDATE waiting_sessions SET ended_at = ?, paid_minutes = ?, total_charge = ? WHERE id = ?`,
+            `UPDATE waiting_sessions
+             SET paid_wait_started_at = ?, ended_at = ?, billable_wait_seconds = ?, paid_minutes = ?, total_charge = ?, status = 'settled'
+             WHERE id = ?`,
           )
-          .run(nowIso, waitCalc.paidMinutes, waitCalc.waitingFee, waitSession.id);
+          .run(
+            paidWaitStartedAt,
+            nowIso,
+            waitCalc.billableWaitSeconds,
+            waitCalc.paidMinutes,
+            waitCalc.waitingFee,
+            waitSession.id,
+          );
 
         if (waitCalc.waitingFee > 0) {
           this.database.db
@@ -791,6 +816,57 @@ export class OrdersService {
         this.finance.settleOrderCommission(orderId, order.driver_id, finalPrice);
       }
     } else if (targetStatus === 'cancelled') {
+      let compensationAmount = 0;
+      let billableWaitSeconds = 0;
+
+      if (role === 'customer' && (currentStatus === 'arrived' || currentStatus === 'waiting') && order.arrived_at) {
+        const waitingSeconds = Math.max(
+          0,
+          Math.floor((Date.now() - Date.parse(order.arrived_at)) / 1000),
+        );
+        const waitCalc = computeWaitingCharge(tariff, waitingSeconds);
+        billableWaitSeconds = waitCalc.billableWaitSeconds;
+        compensationAmount = waitCalc.waitingFee;
+
+        const waitSession = this.database.db
+          .prepare(`SELECT id FROM waiting_sessions WHERE order_id = ?`)
+          .get(orderId) as { id: string } | undefined;
+
+        if (waitSession) {
+          const paidWaitStartedAt =
+            billableWaitSeconds > 0
+              ? new Date(Date.parse(order.arrived_at) + tariff.free_wait_seconds * 1000).toISOString()
+              : null;
+          this.database.db
+            .prepare(
+              `UPDATE waiting_sessions
+               SET paid_wait_started_at = ?, ended_at = ?, billable_wait_seconds = ?, paid_minutes = ?, total_charge = ?, status = ?
+               WHERE id = ?`,
+            )
+            .run(
+              paidWaitStartedAt,
+              nowIso,
+              billableWaitSeconds,
+              waitCalc.paidMinutes,
+              compensationAmount,
+              compensationAmount > 0 ? 'cancelled_debt' : 'cancelled_free',
+              waitSession.id,
+            );
+        }
+
+        if (compensationAmount > 0 && order.driver_id && this.finance) {
+          this.finance.recordWaitingCancellationDebt({
+            orderId,
+            customerId: order.customer_id,
+            driverId: order.driver_id,
+            billableWaitSeconds,
+            ratePerMin: tariff.wait_rate_per_min,
+            amount: compensationAmount,
+            reason: `Haydovchi yetib kelganidan keyin bekor qilindi (${billableWaitSeconds} soniya pullik kutish)`,
+          });
+        }
+      }
+
       this.database.db
         .prepare(
           `UPDATE orders SET status = 'cancelled', cancelled_by = ?, cancel_reason = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -803,18 +879,17 @@ export class OrdersService {
           .run(order.driver_id);
       }
 
+      const cancelNote =
+        compensationAmount > 0
+          ? `${coords?.reason || 'Buyurtma bekor qilindi'} • Kutish kompensatsiyasi: ${compensationAmount} so'm (${billableWaitSeconds} s)`
+          : coords?.reason || 'Buyurtma bekor qilindi';
+
       this.database.db
         .prepare(
           `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
            VALUES (?, ?, ?, 'cancelled', ?, ?)`,
         )
-        .run(
-          uid('osh'),
-          orderId,
-          currentStatus,
-          userId,
-          coords?.reason || 'Buyurtma bekor qilindi',
-        );
+        .run(uid('osh'), orderId, currentStatus, userId, cancelNote);
 
       this.finance?.releaseReservation(orderId);
     } else {

@@ -1,4 +1,16 @@
-import { Body, Controller, Get, Inject, Param, Post, Put, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Inject,
+  Param,
+  Post,
+  Put,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { Response } from 'express';
 import { AuthGuard, JwtPayload, Roles, RolesGuard } from '../common/auth.guard';
 import { DatabaseService } from '../database/database.service';
@@ -20,27 +32,48 @@ export class FinanceController {
 
   @Roles('driver')
   @Post('topup/initiate')
-  initiateTopup(
-    @Req() req: { user: JwtPayload },
-    @Body() body: { amount: number; provider: 'payme' | 'click' | 'uzum' },
-  ) {
-    return this.financeService.initiateTopup(req.user.sub, body.amount, body.provider);
+  initiateTopup() {
+    throw new ForbiddenException(
+      'Hisobni to‘ldirish faqat administrator tomonidan amalga oshiriladi',
+    );
   }
 
   @Post('topup/callback')
-  confirmTopupCallback(
-    @Body()
-    body: {
-      topupId: string;
-      providerTransactionId: string;
-      status?: 'confirmed' | 'failed';
-    },
-  ) {
-    return this.financeService.confirmTopupCallback(
-      body.topupId,
-      body.providerTransactionId,
-      body.status || 'confirmed',
+  confirmTopupCallback() {
+    throw new ForbiddenException(
+      'Hisobni to‘ldirish faqat administrator tomonidan amalga oshiriladi',
     );
+  }
+
+  @Roles('customer')
+  @Get('customer/debts')
+  getCustomerDebts(@Req() req: { user: JwtPayload }) {
+    return this.financeService.getCustomerDebtsByUserId(req.user.sub);
+  }
+
+  @Roles('customer')
+  @Post('customer/debts/pay')
+  payCustomerDebts(
+    @Req() req: { user: JwtPayload },
+    @Body() body: { debtId?: string; paymentMethod?: string },
+  ) {
+    return this.financeService.payCustomerDebtsByUserId(req.user.sub, body);
+  }
+
+  @Roles('admin')
+  @Get('admin/debts')
+  getAdminDebts() {
+    return this.financeService.getAdminDebtsDashboard();
+  }
+
+  @Roles('admin')
+  @Post('admin/debts/:debtId/adjust')
+  adjustCustomerDebt(
+    @Param('debtId') debtId: string,
+    @Req() req: { user: JwtPayload },
+    @Body() body: { action: 'waive' | 'adjust'; newAmount?: number; reason: string },
+  ) {
+    return this.financeService.adminAdjustDebt(req.user.sub, debtId, body);
   }
 
   @Roles('admin')
