@@ -632,6 +632,110 @@ export class DatabaseService implements OnModuleInit {
       );
 
       CREATE INDEX IF NOT EXISTS idx_driver_dispatch_order_status ON driver_dispatch(order_id, response_status, dispatch_position);
+
+      CREATE TABLE IF NOT EXISTS vehicle_brands (
+        id TEXT PRIMARY KEY,
+        name TEXT UNIQUE NOT NULL,
+        logo_url TEXT,
+        country TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS vehicle_models (
+        id TEXT PRIMARY KEY,
+        brand_id TEXT NOT NULL REFERENCES vehicle_brands(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        vehicle_category TEXT NOT NULL DEFAULT 'Sedan',
+        market_status TEXT NOT NULL DEFAULT 'official',
+        production_start_year INTEGER NOT NULL DEFAULT 2015,
+        production_end_year INTEGER,
+        image_url TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(brand_id, name)
+      );
+
+      CREATE TABLE IF NOT EXISTS vehicle_trims (
+        id TEXT PRIMARY KEY,
+        model_id TEXT NOT NULL REFERENCES vehicle_models(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        UNIQUE(model_id, name)
+      );
+
+      CREATE TABLE IF NOT EXISTS vehicle_colors (
+        id TEXT PRIMARY KEY,
+        name_uz TEXT UNIQUE NOT NULL,
+        color_hex TEXT NOT NULL,
+        is_active INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_vehicles (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT UNIQUE NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        brand_id TEXT REFERENCES vehicle_brands(id),
+        model_id TEXT REFERENCES vehicle_models(id),
+        trim_id TEXT REFERENCES vehicle_trims(id),
+        year INTEGER,
+        color_id TEXT REFERENCES vehicle_colors(id),
+        plate_number TEXT NOT NULL,
+        vehicle_photo TEXT,
+        document_photo TEXT,
+        verification_status TEXT NOT NULL DEFAULT 'approved',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_accounts (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT UNIQUE NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        account_status TEXT NOT NULL DEFAULT 'active',
+        must_change_password INTEGER NOT NULL DEFAULT 0,
+        max_devices INTEGER NOT NULL DEFAULT 1,
+        last_login_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_sessions (
+        id TEXT PRIMARY KEY,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        device_id TEXT NOT NULL,
+        refresh_token_hash TEXT UNIQUE NOT NULL,
+        last_login_at TEXT NOT NULL,
+        last_activity_at TEXT NOT NULL DEFAULT (datetime('now')),
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        session_status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS apk_releases (
+        id TEXT PRIMARY KEY,
+        app_type TEXT NOT NULL,
+        package_name TEXT NOT NULL,
+        version_name TEXT NOT NULL,
+        version_code INTEGER NOT NULL,
+        download_url TEXT NOT NULL,
+        release_notes TEXT,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_contact_settings (
+        id TEXT PRIMARY KEY,
+        support_phone TEXT NOT NULL DEFAULT '+998901000001',
+        telegram_url TEXT NOT NULL DEFAULT 'https://t.me/yagonataxi_admin',
+        support_page_url TEXT NOT NULL DEFAULT 'https://yagonataxi.uz/support',
+        require_password_change_on_first_login INTEGER NOT NULL DEFAULT 0,
+        default_max_devices INTEGER NOT NULL DEFAULT 1
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_vehicle_models_brand ON vehicle_models(brand_id, is_archived, is_active);
+      CREATE INDEX IF NOT EXISTS idx_driver_sessions_driver_status ON driver_sessions(driver_id, session_status);
+      CREATE INDEX IF NOT EXISTS idx_driver_accounts_username ON driver_accounts(username);
     `);
   }
 
@@ -869,5 +973,146 @@ export class DatabaseService implements OnModuleInit {
 
     // Suppress unused import lint if any
     void createHash;
+    this.seedVehicleCatalogAndApk();
+  }
+
+  private seedVehicleCatalogAndApk() {
+    const existingBrands = this.db
+      .prepare(`SELECT COUNT(*) as cnt FROM vehicle_brands`)
+      .get() as { cnt: number };
+
+    if (existingBrands.cnt === 0) {
+      const insBrand = this.db.prepare(
+        `INSERT OR IGNORE INTO vehicle_brands (id, name, country, is_active, is_archived) VALUES (?, ?, ?, 1, 0)`,
+      );
+      const brands: Array<[string, string, string]> = [
+        ['brand_chevrolet', 'Chevrolet', 'USA / Uzbekistan'],
+        ['brand_byd', 'BYD', 'China'],
+        ['brand_kia', 'Kia', 'South Korea'],
+        ['brand_hyundai', 'Hyundai', 'South Korea'],
+        ['brand_toyota', 'Toyota', 'Japan'],
+        ['brand_chery', 'Chery', 'China'],
+        ['brand_haval', 'Haval', 'China'],
+        ['brand_volkswagen', 'Volkswagen', 'Germany'],
+        ['brand_mercedes', 'Mercedes-Benz', 'Germany'],
+        ['brand_bmw', 'BMW', 'Germany'],
+        ['brand_lixiang', 'Lixiang', 'China'],
+        ['brand_geely', 'Geely', 'China'],
+        ['brand_jetour', 'Jetour', 'China'],
+        ['brand_gac', 'GAC', 'China'],
+        ['brand_honda', 'Honda', 'Japan'],
+        ['brand_nissan', 'Nissan', 'Japan'],
+        ['brand_renault', 'Renault', 'France'],
+        ['brand_ford', 'Ford', 'USA'],
+        ['brand_tesla', 'Tesla', 'USA'],
+        ['brand_changan', 'Changan', 'China'],
+        ['brand_exeed', 'Exeed', 'China'],
+      ];
+      for (const b of brands) insBrand.run(...b);
+
+      const insModel = this.db.prepare(
+        `INSERT OR IGNORE INTO vehicle_models (id, brand_id, name, vehicle_category, market_status, production_start_year, production_end_year)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const insTrim = this.db.prepare(
+        `INSERT OR IGNORE INTO vehicle_trims (id, model_id, name) VALUES (?, ?, ?)`,
+      );
+
+      // Chevrolet Official Uzbekistan Lineup
+      const chevOfficial: Array<[string, string, string, number, number | null, string[]]> = [
+        ['mod_chev_cobalt', 'Cobalt', 'Sedan', 2013, null, ['GS/16', 'GX-Style AT', 'Midnight']],
+        ['mod_chev_onix', 'Onix', 'Sedan', 2023, null, ['LS MT', 'LTZ Turbo', 'Premier 2']],
+        ['mod_chev_tracker', 'Tracker', 'Crossover', 2022, null, ['LS', 'LTZ', 'Premier']],
+        ['mod_chev_captiva', 'Captiva', 'SUV', 2023, null, ['LT2', 'Premier']],
+        ['mod_chev_equinox', 'Equinox PHEV Activ', 'Crossover', 2024, null, ['Activ PHEV', 'RS']],
+        ['mod_chev_traverse', 'Traverse', 'SUV', 2022, null, ['LT', 'Premier']],
+        ['mod_chev_tahoe', 'Tahoe', 'SUV', 2021, null, ['RST', 'High Country']],
+        ['mod_chev_suburban', 'Suburban', 'SUV', 2021, null, ['Premier', 'High Country']],
+        ['mod_chev_damas', 'Damas', 'Mikroavtobus', 1996, null, ['Van', 'Deluxe']],
+        ['mod_chev_damas_max', 'Damas Move & Max', 'Miniven', 2024, null, ['Move', 'Max']],
+        ['mod_chev_labo', 'Labo', 'Yuk avtomobili', 1996, null, ['Standard', 'Long']],
+      ];
+      for (const [id, name, cat, sy, ey, trims] of chevOfficial) {
+        insModel.run(id, 'brand_chevrolet', name, cat, 'official', sy, ey);
+        trims.forEach((tr, idx) => insTrim.run(`${id}_t${idx + 1}`, id, tr));
+      }
+
+      // Chevrolet Used / Discontinued Market Models
+      const chevUsed: Array<[string, string, string, number, number, string[]]> = [
+        ['mod_chev_nexia1', 'Nexia 1', 'Sedan', 1996, 2008, ['GL', 'GLE']],
+        ['mod_chev_nexia2', 'Nexia 2', 'Sedan', 2008, 2016, ['SOHC', 'DOHC']],
+        ['mod_chev_nexia3', 'Nexia 3', 'Sedan', 2016, 2023, ['2-pozitsiya', '4-pozitsiya AT']],
+        ['mod_chev_lacetti', 'Lacetti', 'Sedan', 2008, 2013, ['1-pozitsiya', '3-pozitsiya']],
+        ['mod_chev_gentra', 'Gentra', 'Sedan', 2013, 2024, ['SX', 'CDX Elegant AT']],
+        ['mod_chev_spark', 'Spark', 'Hatchback', 2010, 2022, ['LS', 'LTZ AT']],
+        ['mod_chev_matiz', 'Matiz', 'Hatchback', 2001, 2018, ['MX', 'Best']],
+        ['mod_chev_malibu', 'Malibu', 'Sedan', 2012, 2024, ['LT', 'Premier Turbo']],
+        ['mod_chev_epica', 'Epica', 'Sedan', 2007, 2012, ['LS', 'LT']],
+        ['mod_chev_orlando', 'Orlando', 'Miniven', 2014, 2018, ['LS', 'LTZ']],
+      ];
+      for (const [id, name, cat, sy, ey, trims] of chevUsed) {
+        insModel.run(id, 'brand_chevrolet', name, cat, 'used_market', sy, ey);
+        trims.forEach((tr, idx) => insTrim.run(`${id}_t${idx + 1}`, id, tr));
+      }
+
+      // Starter models for popular brands (BYD, Kia, Hyundai, Chery)
+      insModel.run('mod_byd_song', 'brand_byd', 'Song Plus DM-i', 'Crossover', 'official', 2022, null);
+      insTrim.run('mod_byd_song_t1', 'mod_byd_song', 'Flagship');
+      insModel.run('mod_byd_chazor', 'brand_byd', 'Chazor', 'Sedan', 'official', 2023, null);
+      insTrim.run('mod_byd_chazor_t1', 'mod_byd_chazor', '120km Flagship');
+      insModel.run('mod_kia_k5', 'brand_kia', 'K5', 'Sedan', 'official', 2020, null);
+      insTrim.run('mod_kia_k5_t1', 'mod_kia_k5', 'Prestige');
+      insModel.run('mod_hyundai_sonata', 'brand_hyundai', 'Sonata', 'Sedan', 'official', 2020, null);
+      insTrim.run('mod_hyundai_sonata_t1', 'mod_hyundai_sonata', 'Style');
+    }
+
+    const existingColors = this.db
+      .prepare(`SELECT COUNT(*) as cnt FROM vehicle_colors`)
+      .get() as { cnt: number };
+    if (existingColors.cnt === 0) {
+      const insColor = this.db.prepare(
+        `INSERT OR IGNORE INTO vehicle_colors (id, name_uz, color_hex, is_active) VALUES (?, ?, ?, 1)`,
+      );
+      const colors: Array<[string, string, string]> = [
+        ['col_oq', 'Oq', '#ffffff'],
+        ['col_qora', 'Qora', '#0f172a'],
+        ['col_kumush', 'Kumushrang', '#cbd5e1'],
+        ['col_kulrang', 'Kulrang', '#94a3b8'],
+        ['col_toq_kulrang', 'To‘q kulrang', '#475569'],
+        ['col_kok', 'Ko‘k', '#2563eb'],
+        ['col_toq_kok', 'To‘q ko‘k', '#1e3a8a'],
+        ['col_qizil', 'Qizil', '#dc2626'],
+        ['col_bordo', 'Bordo', '#7f1d1d'],
+        ['col_yashil', 'Yashil', '#16a34a'],
+        ['col_toq_yashil', 'To‘q yashil', '#14532d'],
+        ['col_bej', 'Bej', '#e7dcc8'],
+        ['col_oltin', 'Oltinrang', '#eab308'],
+        ['col_jigarrang', 'Jigarrang', '#78350f'],
+        ['col_sariq', 'Sariq', '#facc15'],
+        ['col_toq_sariq', 'To‘q sariq', '#ea580c'],
+      ];
+      for (const c of colors) insColor.run(...c);
+    }
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO admin_contact_settings (id, support_phone, telegram_url, support_page_url, require_password_change_on_first_login, default_max_devices)
+         VALUES ('default', '+998901000001', 'https://t.me/yagonataxi_admin', 'https://yagonataxi.uz/support', 0, 1)`,
+      )
+      .run();
+
+    const existingApks = this.db
+      .prepare(`SELECT COUNT(*) as cnt FROM apk_releases`)
+      .get() as { cnt: number };
+    if (existingApks.cnt === 0) {
+      this.db
+        .prepare(
+          `INSERT INTO apk_releases (id, app_type, package_name, version_name, version_code, download_url, release_notes)
+           VALUES
+           ('apk_cust_1', 'customer', 'uz.yagonataxi.customer', '1.0.0', 1, 'https://github.com/Tuxtamurod-Jurayev/new-taxi/actions', 'Yagona Taxi Mijoz APK v1.0.0'),
+           ('apk_drv_1', 'driver', 'uz.yagonataxi.driver', '1.0.0', 1, 'https://github.com/Tuxtamurod-Jurayev/new-taxi/actions', 'Taxi Haydovchi APK v1.0.0')`,
+        )
+        .run();
+    }
   }
 }

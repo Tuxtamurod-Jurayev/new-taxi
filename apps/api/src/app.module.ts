@@ -13,6 +13,8 @@ import { CargoController } from './cargo/cargo.controller';
 import { HealthController } from './health.controller';
 import { FinanceService } from './finance/finance.service';
 import { FinanceController } from './finance/finance.controller';
+import { CatalogService } from './catalog/catalog.service';
+import { CatalogController } from './catalog/catalog.controller';
 
 @Module({
   providers: [
@@ -22,6 +24,7 @@ import { FinanceController } from './finance/finance.controller';
     FinanceService,
     OrdersService,
     CargoService,
+    CatalogService,
   ],
   controllers: [
     HealthController,
@@ -32,6 +35,7 @@ import { FinanceController } from './finance/finance.controller';
     AdminController,
     CargoController,
     FinanceController,
+    CatalogController,
   ],
 })
 export class AppModule {}

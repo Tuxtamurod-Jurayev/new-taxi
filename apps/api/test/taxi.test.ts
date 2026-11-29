@@ -9,6 +9,8 @@ import { FinanceController } from '../src/finance/finance.controller';
 import { PublicOrdersController } from '../src/orders/public-orders.controller';
 import { AdminController } from '../src/admin/admin.controller';
 import { AuthController } from '../src/auth/auth.controller';
+import { CatalogController } from '../src/catalog/catalog.controller';
+import { CatalogService } from '../src/catalog/catalog.service';
 import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
 
 function createMockGateway() {
@@ -588,5 +590,110 @@ describe('Yagona Taxi Core Business Logic', () => {
       { first_driver_timeout_sec: 15, batch_size: 1 },
     ) as any;
     assert.equal(updatedDs.first_driver_timeout_sec, 15);
+  });
+
+  it('Vehicle Catalog & Driver Auth: Chevrolet official/used_market, 16 colors, Admin credentials, 10-day session expiry & reactivate', () => {
+    const catalogService = new CatalogService(dbService);
+    const catalogController = new CatalogController(catalogService);
+    const authService = new AuthService(dbService);
+    const authController = new AuthController(authService);
+    const adminController = new AdminController(dbService, ordersService);
+
+    // 1. Seeded Chevrolet & 21 brands & 16 Uzbek colors
+    const brands = catalogController.getBrands() as any[];
+    assert.ok(brands.length >= 21);
+    assert.equal(brands[0].name, 'Chevrolet');
+
+    const chevModels = catalogController.getModels('brand_chevrolet') as any[];
+    const official = chevModels.filter((m) => m.market_status === 'official');
+    const used = chevModels.filter((m) => m.market_status === 'used_market');
+    assert.ok(official.some((m) => m.name === 'Equinox PHEV Activ'));
+    assert.ok(used.some((m) => m.name === 'Gentra'));
+
+    const colors = catalogController.getColors() as any[];
+    assert.ok(colors.length >= 16);
+
+    // 2. Admin creates driver with catalog SELECT IDs & auto-generated credentials
+    const creds = adminController.generateDriverCredentials();
+    assert.ok(creds.username.startsWith('drv_'));
+    assert.ok(creds.password.length >= 8);
+
+    const created = adminController.createDriver(
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin', roles: ['admin'] } },
+      {
+        phone: '+998903334455',
+        firstName: 'Dilshod',
+        lastName: 'Rakhimov',
+        username: creds.username,
+        password: creds.password,
+        passportNumber: 'AA9988776',
+        licenseNumber: 'DL9988776',
+        serviceType: 'passenger',
+        brandId: 'brand_chevrolet',
+        modelId: 'mod_chev_onix',
+        year: 2024,
+        colorId: 'col_oq',
+        plateNumber: '01Z999ZZ',
+      },
+    );
+    assert.equal(created.ok, true);
+
+    // 3. Driver logs in with Admin-generated username + password
+    assert.throws(
+      () =>
+        authController.driverLogin({
+          username: creds.username,
+          password: 'WrongPassword!',
+          deviceId: 'pixel-7',
+        }),
+      /noto‘g‘ri/,
+    );
+
+    const loginRes = authController.driverLogin({
+      username: creds.username,
+      password: creds.password,
+      deviceId: 'pixel-7',
+    }) as any;
+    assert.ok(loginRes.token);
+    assert.ok(loginRes.refreshToken);
+
+    // 4. Refresh works while session is active
+    const refRes = authController.driverRefresh({
+      refreshToken: loginRes.refreshToken,
+      deviceId: 'pixel-7',
+    }) as any;
+    assert.ok(refRes.token);
+
+    // 5. Simulate >10 days inactivity -> session expires & prompts contact admin
+    const elevenDaysAgo = new Date(Date.now() - 11 * 24 * 60 * 60 * 1000).toISOString();
+    dbService.db
+      .prepare(`UPDATE driver_accounts SET last_login_at = ? WHERE driver_id = ?`)
+      .run(elevenDaysAgo, created.driverId);
+
+    assert.throws(
+      () =>
+        authController.driverLogin({
+          username: creds.username,
+          password: creds.password,
+          deviceId: 'pixel-7',
+        }),
+      /muddati yakunlangan/,
+    );
+
+    // 6. Admin reactivates driver account with new password -> driver can log in again
+    const reactivated = adminController.reactivateDriverAccount(
+      created.driverId,
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin', roles: ['admin'] } },
+      { resetPassword: true },
+    );
+    assert.equal(reactivated.ok, true);
+    assert.ok(reactivated.newPassword);
+
+    const relogin = authController.driverLogin({
+      username: creds.username,
+      password: reactivated.newPassword!,
+      deviceId: 'pixel-8',
+    }) as any;
+    assert.ok(relogin.token);
   });
 });

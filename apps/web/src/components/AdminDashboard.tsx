@@ -13,6 +13,7 @@ import {
 import { Socket } from 'socket.io-client';
 import { apiFetch, formatSum, getToken } from '../lib/api';
 import { AdminFinancePanel } from './AdminFinancePanel';
+import { AdminVehicleCatalogPanel } from './AdminVehicleCatalogPanel';
 import { TaxiMap } from './TaxiMap';
 
 interface AdminDashboardProps {
@@ -21,7 +22,16 @@ interface AdminDashboardProps {
 
 export function AdminDashboard({ socket }: AdminDashboardProps) {
   const [tab, setTab] = useState<
-    'overview' | 'finance' | 'drivers' | 'customers' | 'orders' | 'tariffs' | 'cargo' | 'settings' | 'reports'
+    | 'overview'
+    | 'finance'
+    | 'drivers'
+    | 'catalog'
+    | 'customers'
+    | 'orders'
+    | 'tariffs'
+    | 'cargo'
+    | 'settings'
+    | 'reports'
   >('overview');
   const [dashboard, setDashboard] = useState<any | null>(null);
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -40,19 +50,30 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     firstName: '',
     lastName: '',
     phone: '',
-    password: '123456',
+    username: '',
+    password: '',
     passportNumber: '',
     licenseNumber: '',
     serviceType: 'passenger' as 'passenger' | 'cargo',
-    brand: 'Chevrolet',
-    model: 'Cobalt',
+    brandId: 'brand_chevrolet',
+    modelId: 'mod_chev_cobalt',
+    trimId: '',
+    year: new Date().getFullYear(),
+    colorId: 'col_oq',
     plateNumber: '',
-    color: 'Oq',
     putOnline: true,
   });
+  const [catalogBrands, setCatalogBrands] = useState<any[]>([]);
+  const [catalogModels, setCatalogModels] = useState<any[]>([]);
+  const [catalogColors, setCatalogColors] = useState<any[]>([]);
+  const [driverAccounts, setDriverAccounts] = useState<any[]>([]);
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    username: string;
+    password: string;
+  } | null>(null);
 
   async function loadAll() {
-    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg] = await Promise.all([
+    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg, brRes, colRes, accRes] = await Promise.all([
       apiFetch('/api/admin/dashboard'),
       apiFetch('/api/admin/drivers'),
       apiFetch('/api/admin/customers'),
@@ -65,6 +86,9 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       apiFetch('/api/admin/cargo-vehicles'),
       apiFetch('/api/admin/settings'),
       apiFetch('/api/admin/dispatch-settings').catch(() => null),
+      apiFetch('/api/catalog/brands').catch(() => []),
+      apiFetch('/api/catalog/colors').catch(() => []),
+      apiFetch('/api/admin/driver-accounts').catch(() => []),
     ]);
     setDashboard(dash);
     setDrivers(drv);
@@ -78,6 +102,14 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     setCargoVehicles(crgVeh);
     setSettings(cfg);
     if (dsCfg) setDispatchSettings(dsCfg);
+    setCatalogBrands(brRes);
+    setCatalogColors(colRes);
+    setDriverAccounts(accRes);
+    if (newDriver.brandId) {
+      apiFetch(`/api/catalog/brands/${newDriver.brandId}/models`)
+        .then(setCatalogModels)
+        .catch(() => {});
+    }
   }
 
   useEffect(() => {
@@ -115,15 +147,20 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
 
   async function handleCreateDriver(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch('/api/admin/drivers', {
+    const res = await apiFetch('/api/admin/drivers', {
       method: 'POST',
       body: JSON.stringify(newDriver),
     });
+    if (res?.credentials) {
+      setCreatedCredentials(res.credentials);
+    }
     setNewDriver({
       ...newDriver,
       firstName: '',
       lastName: '',
       phone: '',
+      username: '',
+      password: '',
       passportNumber: '',
       licenseNumber: '',
       plateNumber: '',
@@ -193,6 +230,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
           { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
           { id: 'orders', label: 'Buyurtmalar', icon: FileText },
           { id: 'tariffs', label: 'Tariflar', icon: Sliders },
+          { id: 'catalog', label: 'Avtomobillar', icon: MapIcon },
           { id: 'cargo', label: 'Yuk xizmati', icon: BarChart3 },
           { id: 'settings', label: 'Sozlamalar', icon: Sliders },
           { id: 'reports', label: 'Hisobotlar & Audit', icon: BarChart3 },
@@ -245,15 +283,49 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
 
       {tab === 'finance' && <AdminFinancePanel />}
 
+      {tab === 'catalog' && <AdminVehicleCatalogPanel />}
+
       {tab === 'drivers' && (
         <div className="space-y-4">
           <form
             onSubmit={handleCreateDriver}
             className="bg-white border border-slate-200/70 rounded-lg p-4 shadow-xs space-y-3 text-xs"
           >
-            <div className="font-semibold text-sm text-slate-900">
-              Yangi haydovchi qo‘shish (faqat Admin)
+            <div className="flex items-center justify-between">
+              <div className="font-medium text-sm text-slate-900">
+                Yangi haydovchi qo‘shish (faqat Admin)
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const creds = await apiFetch('/api/admin/drivers/generate-credentials', {
+                    method: 'POST',
+                  });
+                  setNewDriver({ ...newDriver, username: creds.username, password: creds.password });
+                  setCreatedCredentials(creds);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-amber-300 hover:bg-amber-400 text-slate-900 font-medium cursor-pointer"
+              >
+                Login yaratish
+              </button>
             </div>
+
+            {createdCredentials && (
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center justify-between">
+                <span>
+                  Haydovchi kirish ma’lumotlari — Login: <b>{createdCredentials.username}</b> •
+                  Parol: <b>{createdCredentials.password}</b>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCreatedCredentials(null)}
+                  className="text-[11px] underline cursor-pointer"
+                >
+                  Yopish
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               <input
                 placeholder="Ism"
@@ -289,20 +361,90 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 <option value="passenger">Yo‘lovchi tashish</option>
                 <option value="cargo">Yuk tashish</option>
               </select>
-              <input
-                placeholder="Marka (Chevrolet)"
-                value={newDriver.brand}
-                onChange={(e) => setNewDriver({ ...newDriver, brand: e.target.value })}
+
+              <select
+                value={newDriver.brandId}
+                onChange={async (e) => {
+                  const brandId = e.target.value;
+                  const models = await apiFetch(`/api/catalog/brands/${brandId}/models`).catch(
+                    () => [],
+                  );
+                  setCatalogModels(models);
+                  setNewDriver({
+                    ...newDriver,
+                    brandId,
+                    modelId: models[0]?.id || '',
+                    trimId: models[0]?.trims?.[0]?.id || '',
+                  });
+                }}
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
-                required
-              />
-              <input
-                placeholder="Model (Cobalt)"
-                value={newDriver.model}
-                onChange={(e) => setNewDriver({ ...newDriver, model: e.target.value })}
+              >
+                {catalogBrands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={newDriver.modelId}
+                onChange={(e) => {
+                  const modelId = e.target.value;
+                  const mod = catalogModels.find((m) => m.id === modelId);
+                  setNewDriver({
+                    ...newDriver,
+                    modelId,
+                    trimId: mod?.trims?.[0]?.id || '',
+                  });
+                }}
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
-                required
-              />
+              >
+                {catalogModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.vehicle_category})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={newDriver.trimId}
+                onChange={(e) => setNewDriver({ ...newDriver, trimId: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              >
+                <option value="">Komplektatsiya</option>
+                {(catalogModels.find((m) => m.id === newDriver.modelId)?.trims || []).map(
+                  (tr: any) => (
+                    <option key={tr.id} value={tr.id}>
+                      {tr.name}
+                    </option>
+                  ),
+                )}
+              </select>
+
+              <select
+                value={newDriver.year}
+                onChange={(e) => setNewDriver({ ...newDriver, year: Number(e.target.value) })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              >
+                {Array.from({ length: 20 }, (_, i) => new Date().getFullYear() - i).map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}-yil
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={newDriver.colorId}
+                onChange={(e) => setNewDriver({ ...newDriver, colorId: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              >
+                {catalogColors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name_uz}
+                  </option>
+                ))}
+              </select>
+
               <input
                 placeholder="Davlat raqami (01 A 777 AA)"
                 value={newDriver.plateNumber}
@@ -311,11 +453,16 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 required
               />
               <input
-                placeholder="Rangi (Oq)"
-                value={newDriver.color}
-                onChange={(e) => setNewDriver({ ...newDriver, color: e.target.value })}
+                placeholder="Login (avto yoki qo‘lda)"
+                value={newDriver.username}
+                onChange={(e) => setNewDriver({ ...newDriver, username: e.target.value })}
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
-                required
+              />
+              <input
+                placeholder="Parol (avto yoki qo‘lda)"
+                value={newDriver.password}
+                onChange={(e) => setNewDriver({ ...newDriver, password: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
               />
             </div>
             <div className="flex items-center justify-between">
@@ -332,6 +479,98 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               </button>
             </div>
           </form>
+
+          {driverAccounts.length > 0 && (
+            <div className="bg-white border border-slate-200/70 rounded-lg overflow-x-auto shadow-xs">
+              <div className="p-3 border-b border-slate-200/70 font-medium text-xs text-slate-800">
+                Haydovchi akkauntlari va 10 kunlik sessiya nazorati ({driverAccounts.length})
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200/70">
+                  <tr>
+                    <th className="p-2.5">Haydovchi</th>
+                    <th className="p-2.5">Login</th>
+                    <th className="p-2.5">Avtomobil / Rang</th>
+                    <th className="p-2.5">Holat</th>
+                    <th className="p-2.5">Oxirgi kirish</th>
+                    <th className="p-2.5">Amallar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {driverAccounts.map((acc) => (
+                    <tr key={acc.driver_id}>
+                      <td className="p-2.5">
+                        <div className="font-medium text-slate-900">
+                          {acc.first_name} {acc.last_name}
+                        </div>
+                        <div className="text-[11px] text-slate-500">{acc.phone}</div>
+                      </td>
+                      <td className="p-2.5 font-mono">{acc.username || '—'}</td>
+                      <td className="p-2.5">
+                        {acc.brand} {acc.model} • {acc.color} ({acc.plate_number})
+                      </td>
+                      <td className="p-2.5">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] ${
+                            acc.account_status === 'expired'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : acc.is_blocked
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          }`}
+                        >
+                          {acc.account_status === 'expired'
+                            ? 'Muddati tugagan'
+                            : acc.is_blocked
+                              ? 'Bloklangan'
+                              : 'Faol'}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-slate-500">
+                        {acc.last_login_at
+                          ? new Date(acc.last_login_at).toLocaleString('uz-UZ')
+                          : 'Kirilmagan'}
+                      </td>
+                      <td className="p-2.5 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const r = await apiFetch(
+                              `/api/admin/driver-accounts/${acc.driver_id}/reactivate`,
+                              { method: 'POST', body: JSON.stringify({ resetPassword: true }) },
+                            );
+                            if (r?.newPassword) {
+                              setCreatedCredentials({
+                                username: acc.username || acc.phone,
+                                password: r.newPassword,
+                              });
+                            }
+                            loadAll();
+                          }}
+                          className="px-2 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200 cursor-pointer"
+                        >
+                          Faollashtirish / Parol
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await apiFetch(
+                              `/api/admin/driver-accounts/${acc.driver_id}/revoke-sessions`,
+                              { method: 'POST' },
+                            );
+                            loadAll();
+                          }}
+                          className="px-2 py-1 rounded bg-slate-100 text-slate-700 border border-slate-200 cursor-pointer"
+                        >
+                          Sessiyani yopish
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <div className="bg-white border border-slate-200/70 rounded-lg overflow-x-auto shadow-xs">
             <table className="w-full text-left text-xs">

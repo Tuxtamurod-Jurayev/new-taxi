@@ -30,6 +30,27 @@ export class AuthController {
     return this.authService.loginWithPassword(body.phone, body.password);
   }
 
+  @Post('driver-login')
+  driverLogin(@Body() body: { username: string; password: string; deviceId?: string }) {
+    return this.authService.driverLogin(body);
+  }
+
+  @Post('driver-refresh')
+  driverRefresh(@Body() body: { refreshToken: string; deviceId?: string }) {
+    return this.authService.driverRefresh(body);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('driver-logout')
+  driverLogout(@Req() req: { user: JwtPayload }, @Body() body: { refreshToken?: string }) {
+    return this.authService.driverLogout(req.user.sub, body?.refreshToken);
+  }
+
+  @Get('admin-contact')
+  getAdminContact() {
+    return this.authService.getAdminContact();
+  }
+
   @UseGuards(AuthGuard)
   @Post('register-driver')
   registerDriver() {

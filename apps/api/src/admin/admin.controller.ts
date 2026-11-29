@@ -138,6 +138,18 @@ export class AdminController {
       .all();
   }
 
+  @Post('drivers/generate-credentials')
+  generateDriverCredentials() {
+    const suffix = Math.floor(10000 + Math.random() * 89999);
+    const username = `drv_${suffix}`;
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#';
+    let password = '';
+    for (let i = 0; i < 10; i++) {
+      password += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return { username, password };
+  }
+
   @Post('drivers')
   createDriver(
     @Req() req: { user: JwtPayload },
@@ -146,20 +158,57 @@ export class AdminController {
       phone: string;
       firstName: string;
       lastName: string;
+      username?: string;
       password?: string;
       passportNumber: string;
       licenseNumber: string;
       serviceType: 'passenger' | 'cargo';
-      brand: string;
-      model: string;
+      brandId?: string;
+      modelId?: string;
+      trimId?: string;
+      year?: number;
+      colorId?: string;
+      brand?: string;
+      model?: string;
       plateNumber: string;
-      color: string;
+      color?: string;
+      vehiclePhoto?: string;
+      documentPhoto?: string;
       putOnline?: boolean;
+      maxDevices?: number;
     },
   ) {
     const phone = normalizePhone(body.phone);
     if (!phone || !body.firstName || !body.lastName || !body.plateNumber) {
       throw new BadRequestException("Haydovchi va avtomobil ma'lumotlari to'liq emas");
+    }
+
+    const creds = this.generateDriverCredentials();
+    const username = (body.username || creds.username).trim();
+    const rawPassword = body.password || creds.password;
+    const passwordHash = hashPassword(rawPassword);
+
+    let brandName = body.brand || 'Chevrolet';
+    let modelName = body.model || 'Cobalt';
+    let colorName = body.color || 'Oq';
+
+    if (body.brandId) {
+      const b = this.database.db
+        .prepare(`SELECT name FROM vehicle_brands WHERE id = ?`)
+        .get(body.brandId) as { name: string } | undefined;
+      if (b) brandName = b.name;
+    }
+    if (body.modelId) {
+      const m = this.database.db
+        .prepare(`SELECT name FROM vehicle_models WHERE id = ?`)
+        .get(body.modelId) as { name: string } | undefined;
+      if (m) modelName = m.name;
+    }
+    if (body.colorId) {
+      const c = this.database.db
+        .prepare(`SELECT name_uz FROM vehicle_colors WHERE id = ?`)
+        .get(body.colorId) as { name_uz: string } | undefined;
+      if (c) colorName = c.name_uz;
     }
 
     let user = this.database.db
@@ -172,13 +221,7 @@ export class AdminController {
         .prepare(
           `INSERT INTO users (id, phone, first_name, last_name, password_hash) VALUES (?, ?, ?, ?, ?)`,
         )
-        .run(
-          userId,
-          phone,
-          body.firstName.trim(),
-          body.lastName.trim(),
-          hashPassword(body.password || '123456'),
-        );
+        .run(userId, phone, body.firstName.trim(), body.lastName.trim(), passwordHash);
       user = { id: userId };
     }
 
@@ -219,13 +262,42 @@ export class AdminController {
         `INSERT INTO vehicles (id, driver_id, brand, model, plate_number, color)
          VALUES (?, ?, ?, ?, ?, ?)`,
       )
+      .run(uid('veh'), driverId, brandName, modelName, body.plateNumber.trim(), colorName);
+
+    this.database.db
+      .prepare(
+        `INSERT INTO driver_vehicles (id, driver_id, brand_id, model_id, trim_id, year, color_id, plate_number, vehicle_photo, document_photo, verification_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`,
+      )
       .run(
-        uid('veh'),
+        uid('dveh'),
         driverId,
-        body.brand || 'Chevrolet',
-        body.model || 'Cobalt',
+        body.brandId || null,
+        body.modelId || null,
+        body.trimId || null,
+        body.year || new Date().getFullYear(),
+        body.colorId || null,
         body.plateNumber.trim(),
-        body.color || 'Oq',
+        body.vehiclePhoto || null,
+        body.documentPhoto || null,
+      );
+
+    const contactCfg = this.database.db
+      .prepare(`SELECT * FROM admin_contact_settings WHERE id = 'default'`)
+      .get() as any;
+
+    this.database.db
+      .prepare(
+        `INSERT INTO driver_accounts (id, driver_id, username, password_hash, account_status, must_change_password, max_devices)
+         VALUES (?, ?, ?, ?, 'active', ?, ?)`,
+      )
+      .run(
+        uid('dacc'),
+        driverId,
+        username,
+        passwordHash,
+        contactCfg?.require_password_change_on_first_login ? 1 : 0,
+        Number(body.maxDevices || contactCfg?.default_max_devices || 1),
       );
 
     this.database.db
@@ -243,10 +315,11 @@ export class AdminController {
 
     this.logAction(req.user.sub, 'create_driver', 'driver', driverId, {
       phone,
+      username,
       serviceType,
       isOnline,
     });
-    return { ok: true, driverId };
+    return { ok: true, driverId, credentials: { username, password: rawPassword } };
   }
 
   @Post('drivers/:id/line')
@@ -638,5 +711,110 @@ export class AdminController {
       );
     this.logAction(req.user.sub, 'update_dispatch_settings', 'dispatch_settings', 'default', body);
     return this.getDispatchSettings();
+  }
+
+  @Get('driver-accounts')
+  getDriverAccounts() {
+    return this.database.db
+      .prepare(
+        `SELECT d.id as driver_id, u.first_name, u.last_name, u.phone, u.is_blocked,
+                da.username, da.account_status, da.last_login_at, da.max_devices,
+                v.brand, v.model, v.color, v.plate_number,
+                COALESCE(w.balance, 0) as balance,
+                (SELECT ds.device_id FROM driver_sessions ds WHERE ds.driver_id = d.id AND ds.session_status = 'active' ORDER BY ds.created_at DESC LIMIT 1) as active_device_id,
+                (SELECT COUNT(*) FROM driver_sessions ds WHERE ds.driver_id = d.id AND ds.session_status = 'active') as active_sessions_count
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id
+         LEFT JOIN driver_accounts da ON da.driver_id = d.id
+         LEFT JOIN vehicles v ON v.driver_id = d.id
+         LEFT JOIN driver_wallets w ON w.driver_id = d.id
+         ORDER BY d.created_at DESC`,
+      )
+      .all();
+  }
+
+  @Post('driver-accounts/:driverId/reactivate')
+  reactivateDriverAccount(
+    @Param('driverId') driverId: string,
+    @Req() req: { user: JwtPayload },
+    @Body() body: { resetPassword?: boolean },
+  ) {
+    const db = this.database.db;
+    const drv = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(driverId) as any;
+    if (!drv) throw new BadRequestException('Haydovchi topilmadi');
+
+    db.prepare(`UPDATE users SET is_blocked = 0 WHERE id = ?`).run(drv.user_id);
+    db.prepare(`UPDATE drivers SET verification_status = 'approved' WHERE id = ?`).run(driverId);
+
+    let newPassword: string | null = null;
+    if (body?.resetPassword) {
+      const creds = this.generateDriverCredentials();
+      newPassword = creds.password;
+      db.prepare(
+        `UPDATE driver_accounts SET account_status = 'active', last_login_at = NULL, password_hash = ? WHERE driver_id = ?`,
+      ).run(hashPassword(newPassword), driverId);
+    } else {
+      db.prepare(
+        `UPDATE driver_accounts SET account_status = 'active', last_login_at = NULL WHERE driver_id = ?`,
+      ).run(driverId);
+    }
+
+    this.logAction(req.user.sub, 'reactivate_driver_account', 'driver', driverId, {
+      resetPassword: Boolean(body?.resetPassword),
+    });
+    return { ok: true, newPassword };
+  }
+
+  @Post('driver-accounts/:driverId/revoke-sessions')
+  revokeDriverSessions(@Param('driverId') driverId: string, @Req() req: { user: JwtPayload }) {
+    this.database.db
+      .prepare(
+        `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now')
+         WHERE driver_id = ? AND session_status = 'active'`,
+      )
+      .run(driverId);
+    this.logAction(req.user.sub, 'revoke_driver_sessions', 'driver', driverId);
+    return { ok: true };
+  }
+
+  @Get('contact-settings')
+  getContactSettings() {
+    return this.database.db
+      .prepare(`SELECT * FROM admin_contact_settings WHERE id = 'default'`)
+      .get();
+  }
+
+  @Put('contact-settings')
+  updateContactSettings(
+    @Req() req: { user: JwtPayload },
+    @Body()
+    body: {
+      support_phone?: string;
+      telegram_url?: string;
+      support_page_url?: string;
+      require_password_change_on_first_login?: boolean;
+      default_max_devices?: number;
+    },
+  ) {
+    const cur = this.getContactSettings() as any;
+    this.database.db
+      .prepare(
+        `UPDATE admin_contact_settings
+         SET support_phone = ?, telegram_url = ?, support_page_url = ?, require_password_change_on_first_login = ?, default_max_devices = ?
+         WHERE id = 'default'`,
+      )
+      .run(
+        body.support_phone || cur?.support_phone || '+998901000001',
+        body.telegram_url || cur?.telegram_url || 'https://t.me/yagonataxi_admin',
+        body.support_page_url || cur?.support_page_url || 'https://yagonataxi.uz/support',
+        body.require_password_change_on_first_login !== undefined
+          ? body.require_password_change_on_first_login
+            ? 1
+            : 0
+          : cur?.require_password_change_on_first_login ?? 0,
+        Math.max(1, Number(body.default_max_devices ?? cur?.default_max_devices ?? 1)),
+      );
+    this.logAction(req.user.sub, 'update_contact_settings', 'admin_contact_settings', 'default', body);
+    return this.getContactSettings();
   }
 }

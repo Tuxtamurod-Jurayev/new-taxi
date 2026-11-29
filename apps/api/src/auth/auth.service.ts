@@ -5,6 +5,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHash, randomBytes } from 'node:crypto';
 import * as jwt from 'jsonwebtoken';
 import {
   DatabaseService,
@@ -304,5 +305,210 @@ export class AuthService {
 
   getMe(userId: string, activeRole: UserRole) {
     return this.buildProfile(userId, activeRole);
+  }
+
+  getAdminContact() {
+    return (
+      this.database.db
+        .prepare(`SELECT * FROM admin_contact_settings WHERE id = 'default'`)
+        .get() || {
+        support_phone: '+998901000001',
+        telegram_url: 'https://t.me/yagonataxi_admin',
+        support_page_url: 'https://yagonataxi.uz/support',
+        require_password_change_on_first_login: 0,
+        default_max_devices: 1,
+      }
+    );
+  }
+
+  driverLogin(body: { username: string; password: string; deviceId?: string }) {
+    const rawUser = (body.username || '').trim();
+    if (!rawUser || !body.password) {
+      throw new BadRequestException('Login va parol kiritilishi shart');
+    }
+
+    const db = this.database.db;
+    const contact = this.getAdminContact() as any;
+
+    let account = db
+      .prepare(`SELECT * FROM driver_accounts WHERE username = ?`)
+      .get(rawUser) as any;
+
+    if (!account) {
+      const normalized = normalizePhone(rawUser);
+      account = db
+        .prepare(
+          `SELECT da.* FROM driver_accounts da
+           JOIN drivers d ON d.id = da.driver_id
+           JOIN users u ON u.id = d.user_id
+           WHERE u.phone = ?`,
+        )
+        .get(normalized) as any;
+    }
+
+    if (!account || !verifyPassword(body.password, account.password_hash)) {
+      throw new UnauthorizedException('Login yoki parol noto‘g‘ri');
+    }
+
+    const driver = db
+      .prepare(`SELECT * FROM drivers WHERE id = ?`)
+      .get(account.driver_id) as any;
+    const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(driver?.user_id) as any;
+    if (!driver || !user || user.is_blocked || driver.verification_status !== 'approved') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_BLOCKED',
+        message: 'Akkauntingiz bloklangan yoki tasdiqlanmagan. Administrator bilan bog‘laning.',
+        adminContact: contact,
+      });
+    }
+
+    if (account.account_status === 'expired') {
+      throw new ForbiddenException({
+        code: 'SESSION_EXPIRED_CONTACT_ADMIN',
+        message:
+          'Sizning tizimga kirish muddati yakunlangan. Akkauntingizni qayta faollashtirish uchun administrator bilan bog‘laning.',
+        adminContact: contact,
+      });
+    }
+
+    const tenDaysMs = 10 * 24 * 60 * 60 * 1000;
+    if (account.last_login_at) {
+      const elapsed = Date.now() - Date.parse(account.last_login_at);
+      if (elapsed > tenDaysMs) {
+        db.prepare(
+          `UPDATE driver_accounts SET account_status = 'expired' WHERE id = ?`,
+        ).run(account.id);
+        db.prepare(
+          `UPDATE driver_sessions SET session_status = 'expired', revoked_at = datetime('now') WHERE driver_id = ? AND session_status = 'active'`,
+        ).run(driver.id);
+        throw new ForbiddenException({
+          code: 'SESSION_EXPIRED_CONTACT_ADMIN',
+          message:
+            'Sizning tizimga kirish muddati yakunlangan. Akkauntingizni qayta faollashtirish uchun administrator bilan bog‘laning.',
+          adminContact: contact,
+        });
+      }
+    }
+
+    if (account.account_status !== 'active') {
+      throw new ForbiddenException({
+        code: 'ACCOUNT_BLOCKED',
+        message: 'Akkauntingiz faol emas. Administrator bilan bog‘laning.',
+        adminContact: contact,
+      });
+    }
+
+    const maxDevices = Math.max(1, Number(account.max_devices || contact.default_max_devices || 1));
+    const activeSessions = db
+      .prepare(
+        `SELECT id FROM driver_sessions WHERE driver_id = ? AND session_status = 'active' ORDER BY created_at ASC`,
+      )
+      .all(driver.id) as Array<{ id: string }>;
+    if (activeSessions.length >= maxDevices) {
+      const toRevoke = activeSessions.slice(0, activeSessions.length - maxDevices + 1);
+      for (const s of toRevoke) {
+        db.prepare(
+          `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now') WHERE id = ?`,
+        ).run(s.id);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const expiresIso = new Date(Date.now() + tenDaysMs).toISOString();
+    const refreshToken = randomBytes(32).toString('hex');
+    const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
+    const deviceId = (body.deviceId || 'android-default').trim();
+
+    db.prepare(
+      `INSERT INTO driver_sessions (id, driver_id, device_id, refresh_token_hash, last_login_at, last_activity_at, expires_at, session_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'active')`,
+    ).run(uid('dsess'), driver.id, deviceId, refreshHash, nowIso, nowIso, expiresIso);
+
+    db.prepare(`UPDATE driver_accounts SET last_login_at = ? WHERE id = ?`).run(nowIso, account.id);
+
+    const roles = this.getUserRoles(user.id);
+    const token = this.signToken(user, roles, 'driver');
+    const profile = this.buildProfile(user.id, 'driver');
+
+    return {
+      token,
+      refreshToken,
+      expiresAt: expiresIso,
+      mustChangePassword: Boolean(account.must_change_password),
+      adminContact: contact,
+      ...profile,
+    };
+  }
+
+  driverRefresh(body: { refreshToken: string; deviceId?: string }) {
+    const db = this.database.db;
+    const contact = this.getAdminContact() as any;
+    const refreshHash = createHash('sha256').update(body.refreshToken || '').digest('hex');
+
+    const sess = db
+      .prepare(`SELECT * FROM driver_sessions WHERE refresh_token_hash = ?`)
+      .get(refreshHash) as any;
+
+    if (!sess || sess.session_status !== 'active') {
+      throw new ForbiddenException({
+        code: 'SESSION_EXPIRED_CONTACT_ADMIN',
+        message:
+          'Sizning tizimga kirish muddati yakunlangan. Akkauntingizni qayta faollashtirish uchun administrator bilan bog‘laning.',
+        adminContact: contact,
+      });
+    }
+
+    const account = db
+      .prepare(`SELECT * FROM driver_accounts WHERE driver_id = ?`)
+      .get(sess.driver_id) as any;
+    const driver = db.prepare(`SELECT * FROM drivers WHERE id = ?`).get(sess.driver_id) as any;
+    const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(driver?.user_id) as any;
+
+    if (!account || account.account_status !== 'active' || !user || user.is_blocked) {
+      db.prepare(
+        `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now') WHERE id = ?`,
+      ).run(sess.id);
+      throw new ForbiddenException({
+        code: 'SESSION_EXPIRED_CONTACT_ADMIN',
+        message:
+          'Sizning tizimga kirish muddati yakunlangan. Akkauntingizni qayta faollashtirish uchun administrator bilan bog‘laning.',
+        adminContact: contact,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextExpires = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString();
+    db.prepare(
+      `UPDATE driver_sessions SET last_activity_at = ?, expires_at = ? WHERE id = ?`,
+    ).run(nowIso, nextExpires, sess.id);
+
+    const roles = this.getUserRoles(user.id);
+    const token = this.signToken(user, roles, 'driver');
+    const profile = this.buildProfile(user.id, 'driver');
+    return { token, expiresAt: nextExpires, adminContact: contact, ...profile };
+  }
+
+  driverLogout(userId: string, refreshToken?: string) {
+    const driver = this.database.db
+      .prepare(`SELECT id FROM drivers WHERE user_id = ?`)
+      .get(userId) as { id: string } | undefined;
+    if (!driver) return { ok: true };
+    if (refreshToken) {
+      const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
+      this.database.db
+        .prepare(
+          `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now')
+           WHERE driver_id = ? AND refresh_token_hash = ?`,
+        )
+        .run(driver.id, refreshHash);
+    } else {
+      this.database.db
+        .prepare(
+          `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now')
+           WHERE driver_id = ? AND session_status = 'active'`,
+        )
+        .run(driver.id);
+    }
+    return { ok: true };
   }
 }
