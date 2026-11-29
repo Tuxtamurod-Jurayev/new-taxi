@@ -9,18 +9,18 @@ Gradle: Gradle Wrapper (apps/customer-android/android/gradlew, apps/driver-andro
 1. Yagona-Taxi.apk (Mijoz)
 - Package ID: uz.yagonataxi.customer
 - Version: 1.0 (versionCode 1)
-- Size: 3,867,997 bytes
+- Size: 3,869,938 bytes
 - Build Type: Signed Release (assembleRelease)
 
 2. Taxi-Haydovchi.apk (Haydovchi)
 - Package ID: uz.yagonataxi.driver
 - Version: 1.0 (versionCode 1)
-- Size: 3,821,901 bytes
+- Size: 3,822,230 bytes
 - Build Type: Signed Release (assembleRelease)
 
 3. Automated Tests & Web Build
 - API TypeScript Build (tsc -p tsconfig.json): PASSED
-- API Test Suite (tsx --test test/taxi.test.ts): 13/13 PASSED (0 failed)
+- API Test Suite (tsx --test test/taxi.test.ts): 14/14 PASSED (0 failed)
 - Admin Web Panel Build (apps/web): PASSED (Vite production bundle)
 
 4. Device Installation Note

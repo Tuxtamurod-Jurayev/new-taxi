@@ -29,6 +29,18 @@ export class CatalogController {
     return this.catalogService.getApkReleases();
   }
 
+  @Get('branding')
+  getBranding() {
+    return this.catalogService.getBranding();
+  }
+
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles('admin')
+  @Put('admin/branding')
+  updateBranding(@Req() req: { user: JwtPayload }, @Body() body: any) {
+    return this.catalogService.updateBranding(req.user.sub, body);
+  }
+
   @UseGuards(AuthGuard, RolesGuard)
   @Roles('admin')
   @Post('admin/brands')

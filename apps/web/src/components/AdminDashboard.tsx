@@ -44,6 +44,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   const [cargoVehicles, setCargoVehicles] = useState<any[]>([]);
   const [settings, setSettings] = useState<any | null>(null);
   const [dispatchSettings, setDispatchSettings] = useState<any | null>(null);
+  const [branding, setBranding] = useState<any | null>(null);
   const [reports, setReports] = useState<any | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [newDriver, setNewDriver] = useState({
@@ -73,7 +74,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   } | null>(null);
 
   async function loadAll() {
-    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg, brRes, colRes, accRes] = await Promise.all([
+    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg, brRes, colRes, accRes, brandRes] = await Promise.all([
       apiFetch('/api/admin/dashboard'),
       apiFetch('/api/admin/drivers'),
       apiFetch('/api/admin/customers'),
@@ -89,6 +90,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       apiFetch('/api/catalog/brands').catch(() => []),
       apiFetch('/api/catalog/colors').catch(() => []),
       apiFetch('/api/admin/driver-accounts').catch(() => []),
+      apiFetch('/api/catalog/branding').catch(() => null),
     ]);
     setDashboard(dash);
     setDrivers(drv);
@@ -102,6 +104,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     setCargoVehicles(crgVeh);
     setSettings(cfg);
     if (dsCfg) setDispatchSettings(dsCfg);
+    if (brandRes) setBranding(brandRes);
     setCatalogBrands(brRes);
     setCatalogColors(colRes);
     setDriverAccounts(accRes);
@@ -1017,6 +1020,44 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
               >
                 Dispatch sozlamalarini saqlash
+              </button>
+            </div>
+          )}
+
+          {branding && (
+            <div className="pt-4 border-t border-slate-200/70 space-y-3">
+              <div className="font-medium text-sm text-slate-900">
+                Brending va logotiplar (Admin / Mijoz / Haydovchi)
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                {[
+                  { key: 'primary_logo_url', label: 'Asosiy logo URL' },
+                  { key: 'customer_logo_url', label: 'Mijoz APK logotipi URL' },
+                  { key: 'driver_logo_url', label: 'Haydovchi APK logotipi URL' },
+                  { key: 'admin_logo_url', label: 'Admin panel logotipi URL' },
+                  { key: 'favicon_url', label: 'Favicon URL' },
+                ].map((f) => (
+                  <div key={f.key}>
+                    <label className="block text-slate-500 mb-1">{f.label}</label>
+                    <input
+                      value={branding[f.key] || ''}
+                      onChange={(e) => setBranding({ ...branding, [f.key]: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                    />
+                  </div>
+                ))}
+              </div>
+              <button
+                onClick={async () => {
+                  const updated = await apiFetch('/api/catalog/admin/branding', {
+                    method: 'PUT',
+                    body: JSON.stringify(branding),
+                  });
+                  setBranding(updated);
+                }}
+                className="px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium cursor-pointer"
+              >
+                Brendingni saqlash
               </button>
             </div>
           )}

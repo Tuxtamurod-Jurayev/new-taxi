@@ -740,4 +740,22 @@ describe('Yagona Taxi Core Business Logic', () => {
       /vaqtincha bloklandi/,
     );
   });
+
+  it('Branding: admin updates logos and public endpoint serves them', () => {
+    const catalogService = new CatalogService(dbService);
+    const catalogController = new CatalogController(catalogService);
+
+    const def = catalogController.getBranding() as any;
+    assert.equal(def.id, 'default');
+
+    const updated = catalogController.updateBranding(
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin', roles: ['admin'] } },
+      {
+        customer_logo_url: 'https://yagonataxi.uz/assets/customer-logo.svg',
+        driver_logo_url: 'https://yagonataxi.uz/assets/driver-logo.svg',
+      },
+    ) as any;
+    assert.equal(updated.customer_logo_url, 'https://yagonataxi.uz/assets/customer-logo.svg');
+    assert.equal(updated.driver_logo_url, 'https://yagonataxi.uz/assets/driver-logo.svg');
+  });
 });

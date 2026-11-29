@@ -244,4 +244,65 @@ export class CatalogService {
     this.logAction(adminId, 'create_apk_release', 'apk_release', id, body);
     return this.database.db.prepare(`SELECT * FROM apk_releases WHERE id = ?`).get(id);
   }
+
+  getBranding() {
+    return (
+      this.database.db
+        .prepare(`SELECT * FROM branding_settings WHERE id = 'default'`)
+        .get() || {
+        id: 'default',
+        primary_logo_url: '/favicon.svg',
+        customer_logo_url: '/favicon.svg',
+        driver_logo_url: '/favicon.svg',
+        admin_logo_url: '/favicon.svg',
+        favicon_url: '/favicon.svg',
+      }
+    );
+  }
+
+  updateBranding(
+    adminId: string,
+    body: {
+      primary_logo_url?: string;
+      customer_logo_url?: string;
+      driver_logo_url?: string;
+      admin_logo_url?: string;
+      favicon_url?: string;
+    },
+  ) {
+    const validateLogo = (val?: string) => {
+      if (!val) return undefined;
+      if (val.length > 300_000) {
+        throw new BadRequestException('Logo fayli hajmi 300 KB dan oshmasligi kerak');
+      }
+      if (
+        !val.startsWith('/') &&
+        !val.startsWith('https://') &&
+        !val.startsWith('http://') &&
+        !val.startsWith('data:image/')
+      ) {
+        throw new BadRequestException('Noto‘g‘ri logo URL yoki rasm formati');
+      }
+      return val;
+    };
+
+    const cur = this.getBranding() as any;
+    this.database.db
+      .prepare(
+        `UPDATE branding_settings
+         SET primary_logo_url = ?, customer_logo_url = ?, driver_logo_url = ?, admin_logo_url = ?, favicon_url = ?, updated_at = datetime('now')
+         WHERE id = 'default'`,
+      )
+      .run(
+        validateLogo(body.primary_logo_url) ?? cur.primary_logo_url,
+        validateLogo(body.customer_logo_url) ?? cur.customer_logo_url,
+        validateLogo(body.driver_logo_url) ?? cur.driver_logo_url,
+        validateLogo(body.admin_logo_url) ?? cur.admin_logo_url,
+        validateLogo(body.favicon_url) ?? cur.favicon_url,
+      );
+    this.logAction(adminId, 'update_branding', 'branding_settings', 'default', {
+      updatedFields: Object.keys(body),
+    });
+    return this.getBranding();
+  }
 }

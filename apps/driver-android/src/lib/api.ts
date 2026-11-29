@@ -1,11 +1,17 @@
 import { io, Socket } from 'socket.io-client';
 
-export const API_BASE =
-  (import.meta as any).env?.VITE_API_BASE || 'http://10.0.2.2:3001';
-
+const API_OVERRIDE_KEY = 'yagona_driver_api_base_override';
 const DEVICE_KEY = 'yagona_driver_device_id';
 const TOKEN_KEY = 'yagona_driver_access_token';
 const REFRESH_KEY = 'yagona_driver_refresh_token';
+
+export function getApiBase(): string {
+  return (
+    localStorage.getItem(API_OVERRIDE_KEY) ||
+    (import.meta as any).env?.VITE_API_BASE ||
+    'http://10.0.2.2:3001'
+  );
+}
 
 export function getOrCreateDeviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
@@ -36,8 +42,20 @@ export function setSessionTokens(token: string | null, refreshToken?: string | n
   }
 }
 
-export async function apiFetch(path: string, options: RequestInit = {}) {
+function mapNetworkError(err: any): any {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return new Error('Internet aloqasi mavjud emas. Tarmoqni tekshiring.');
+  }
+  if (err?.name === 'AbortError' || /failed to fetch|networkerror|load failed/i.test(String(err?.message || ''))) {
+    return new Error('Xizmat vaqtincha mavjud emas. Qayta urinib ko‘ring.');
+  }
+  return err instanceof Error ? err : new Error('Xizmat vaqtincha mavjud emas. Qayta urinib ko‘ring.');
+}
+
+export async function apiFetch(path: string, options: RequestInit = {}, retries = 1): Promise<any> {
   const token = getToken();
+  const base = getApiBase();
+  const method = (options.method || 'GET').toUpperCase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
@@ -45,19 +63,37 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err: any = new Error(data.message || `Xatolik (${res.status})`);
-    err.code = data.code;
-    err.adminContact = data.adminContact;
-    throw err;
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const res = await fetch(`${base}${path}`, { ...options, headers, signal: controller.signal });
+      clearTimeout(timer);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err: any = new Error(data.message || `Xizmat xatoligi (${res.status})`);
+        err.code = data.code;
+        err.adminContact = data.adminContact;
+        throw err;
+      }
+      return data;
+    } catch (err: any) {
+      clearTimeout(timer);
+      const isTransient =
+        err?.name === 'AbortError' ||
+        /failed to fetch|networkerror|load failed/i.test(String(err?.message || ''));
+      if (isTransient && attempt < retries && method === 'GET') {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      throw mapNetworkError(err);
+    }
   }
-  return data;
 }
 
 export function createSocket(token: string): Socket {
-  return io(API_BASE, {
+  return io(getApiBase(), {
     auth: { token },
     transports: ['websocket', 'polling'],
     reconnection: true,

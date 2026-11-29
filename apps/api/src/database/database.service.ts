@@ -745,6 +745,16 @@ export class DatabaseService implements OnModuleInit {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      CREATE TABLE IF NOT EXISTS branding_settings (
+        id TEXT PRIMARY KEY,
+        primary_logo_url TEXT NOT NULL DEFAULT '/favicon.svg',
+        customer_logo_url TEXT NOT NULL DEFAULT '/favicon.svg',
+        driver_logo_url TEXT NOT NULL DEFAULT '/favicon.svg',
+        admin_logo_url TEXT NOT NULL DEFAULT '/favicon.svg',
+        favicon_url TEXT NOT NULL DEFAULT '/favicon.svg',
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE INDEX IF NOT EXISTS idx_vehicle_models_brand ON vehicle_models(brand_id, is_archived, is_active);
       CREATE INDEX IF NOT EXISTS idx_driver_sessions_driver_status ON driver_sessions(driver_id, session_status);
       CREATE INDEX IF NOT EXISTS idx_driver_accounts_username ON driver_accounts(username);
@@ -1110,6 +1120,12 @@ export class DatabaseService implements OnModuleInit {
       .prepare(
         `INSERT OR IGNORE INTO admin_contact_settings (id, support_phone, telegram_url, support_page_url, require_password_change_on_first_login, default_max_devices)
          VALUES ('default', '+998901000001', 'https://t.me/yagonataxi_admin', 'https://yagonataxi.uz/support', 0, 1)`,
+      )
+      .run();
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO branding_settings (id) VALUES ('default')`,
       )
       .run();
 

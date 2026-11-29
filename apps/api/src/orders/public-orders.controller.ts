@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Get, Inject, Param, Post, Query } from '@nestjs/common';
 import { normalizePhone } from '../auth/auth.service';
+import { geocodeAddress, reverseGeocode } from '../common/geo';
 import { DatabaseService } from '../database/database.service';
 import { FinanceService } from '../finance/finance.service';
 import { OrdersService } from './orders.service';
@@ -19,6 +20,22 @@ export class PublicOrdersController {
   @Get('tariffs')
   getTariffs() {
     return this.ordersService.getActiveTariffs();
+  }
+
+  @Get('geocode')
+  geocode(@Query('q') q: string) {
+    return geocodeAddress(q);
+  }
+
+  @Get('reverse-geocode')
+  async reverse(@Query('lat') lat: string, @Query('lng') lng: string) {
+    const parsedLat = Number(lat);
+    const parsedLng = Number(lng);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      throw new BadRequestException('Koordinatalar noto‘g‘ri');
+    }
+    const address = await reverseGeocode(parsedLat, parsedLng);
+    return { address, lat: parsedLat, lng: parsedLng };
   }
 
   @Get('nearby-drivers')

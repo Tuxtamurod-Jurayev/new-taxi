@@ -13,6 +13,15 @@ function MIcon({ name, className = '' }: { name: string; className?: string }) {
   return <span className={`material-symbols-rounded ${className}`}>{name}</span>;
 }
 
+interface Place {
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+const RECENT_KEY = 'yagona_recent_places';
+const FAV_KEY = 'yagona_fav_places';
+
 export default function App() {
   const [splashReady, setSplashReady] = useState(false);
   const [minSplashDone, setMinSplashDone] = useState(false);
@@ -28,13 +37,31 @@ export default function App() {
   const [gpsStatus, setGpsStatus] = useState<'checking' | 'granted' | 'denied'>('checking');
   const [gpsHint, setGpsHint] = useState<string | null>(null);
 
-  const [pickup, setPickup] = useState<{ address: string; lat: number; lng: number } | null>(null);
-  const [dropoff, setDropoff] = useState<{ address: string; lat: number; lng: number } | null>(
-    null,
-  );
+  const [pickup, setPickup] = useState<Place | null>(null);
+  const [dropoff, setDropoff] = useState<Place | null>(null);
   const [openTrip, setOpenTrip] = useState(false);
   const [mapSelectTarget, setMapSelectTarget] = useState<'pickup' | 'dropoff'>('dropoff');
   const [estimate, setEstimate] = useState<any | null>(null);
+
+  // Address Search & Favorites
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Array<{ name: string; lat: number; lng: number }>>([]);
+  const [searchingAddr, setSearchingAddr] = useState(false);
+  const [recentPlaces, setRecentPlaces] = useState<Place[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [favPlaces, setFavPlaces] = useState<{ home?: Place; work?: Place }>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(FAV_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  });
 
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
   const [liveDriverPos, setLiveDriverPos] = useState<{ lat: number; lng: number } | null>(null);
@@ -52,25 +79,25 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // 2.2s minimum splash timer (never closes early until dataReady is also true)
   useEffect(() => {
     const t = setTimeout(() => setMinSplashDone(true), 2200);
     return () => clearTimeout(t);
   }, []);
 
   useEffect(() => {
-    if (minSplashDone && dataReady) {
-      setSplashReady(true);
-    }
+    if (minSplashDone && dataReady) setSplashReady(true);
   }, [minSplashDone, dataReady]);
 
-  // Network online/offline listeners + reconnect sync
   useEffect(() => {
     const onUp = () => {
       setOnline(true);
+      setError(null);
       initGuestSession();
     };
-    const onDown = () => setOnline(false);
+    const onDown = () => {
+      setOnline(false);
+      setError('Internet aloqasi mavjud emas. Tarmoqni tekshiring.');
+    };
     window.addEventListener('online', onUp);
     window.addEventListener('offline', onDown);
     return () => {
@@ -81,6 +108,7 @@ export default function App() {
 
   async function initGuestSession() {
     try {
+      setError(null);
       const deviceId = getOrCreateDeviceId();
       const sess = await apiFetch('/api/public/guest/session', {
         method: 'POST',
@@ -99,13 +127,12 @@ export default function App() {
       }
       const tarData = await apiFetch('/api/public/tariffs');
       setTariffs(tarData);
-
       setSocket((prev) => {
         if (prev) prev.disconnect();
         return createSocket(sess.token);
       });
     } catch (e: any) {
-      setError(e.message || 'Server bilan aloqa o‘rnatilmadi');
+      setError(e.message || 'Xizmat vaqtincha mavjud emas. Qayta urinib ko‘ring.');
     } finally {
       setDataReady(true);
     }
@@ -114,7 +141,7 @@ export default function App() {
   function detectGpsLocation() {
     if (!navigator.geolocation) {
       setGpsStatus('denied');
-      setGpsHint('Qurilmangizda GPS qo‘llab-quvvatlanmaydi. Manzilni xaritadan tanlang.');
+      setGpsHint('Joylashuvingizni aniqlash uchun GPS ruxsati kerak.');
       return;
     }
     setGpsStatus('checking');
@@ -126,6 +153,12 @@ export default function App() {
         setGpsHint(null);
         setPickup({ address: `GPS (${lat}, ${lng})`, lat, lng });
         try {
+          const rev = await apiFetch(`/api/public/reverse-geocode?lat=${lat}&lng=${lng}`);
+          if (rev?.address) setPickup({ address: rev.address, lat, lng });
+        } catch {
+          // keep coordinate label
+        }
+        try {
           const near = await apiFetch(`/api/public/nearby-drivers?lat=${lat}&lng=${lng}`);
           setNearbyDrivers(near);
         } catch {
@@ -134,9 +167,7 @@ export default function App() {
       },
       () => {
         setGpsStatus('denied');
-        setGpsHint(
-          'Joylashuvga ruxsat berilmadi yoki GPS o‘chiq. Xaritaga bosib turgan manzilingizni belgilang.',
-        );
+        setGpsHint('Joylashuvingizni aniqlash uchun GPS ruxsati kerak.');
       },
       { enableHighAccuracy: true, timeout: 10000 },
     );
@@ -168,7 +199,6 @@ export default function App() {
     };
   }, [socket]);
 
-  // Estimate route when both pickup and dropoff exist
   useEffect(() => {
     if (!pickup || !dropoff || openTrip) {
       setEstimate(null);
@@ -185,10 +215,9 @@ export default function App() {
       }),
     })
       .then(setEstimate)
-      .catch(() => {});
+      .catch(() => setError('Ushbu manzilga yo‘nalish topilmadi.'));
   }, [pickup, dropoff, selectedTariff, openTrip]);
 
-  // Second-by-second waiting timer synced with server arrived_at
   useEffect(() => {
     if (!activeOrder || !['arrived', 'waiting'].includes(activeOrder.status)) return;
     const interval = setInterval(() => {
@@ -204,6 +233,41 @@ export default function App() {
     }, 1000);
     return () => clearInterval(interval);
   }, [activeOrder]);
+
+  useEffect(() => {
+    if (!searchOpen || searchQuery.trim().length < 2) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearchingAddr(true);
+      try {
+        const res = await apiFetch(`/api/public/geocode?q=${encodeURIComponent(searchQuery)}`);
+        setSearchResults(res || []);
+      } catch {
+        setSearchResults([]);
+      } finally {
+        setSearchingAddr(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchOpen]);
+
+  function selectDestination(place: Place) {
+    setOpenTrip(false);
+    setDropoff(place);
+    setSearchOpen(false);
+    setSearchQuery('');
+    const nextRecent = [place, ...recentPlaces.filter((p) => p.address !== place.address)].slice(0, 5);
+    setRecentPlaces(nextRecent);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(nextRecent));
+  }
+
+  function saveFavorite(key: 'home' | 'work', place: Place) {
+    const next = { ...favPlaces, [key]: place };
+    setFavPlaces(next);
+    localStorage.setItem(FAV_KEY, JSON.stringify(next));
+  }
 
   async function handleCreateOrder() {
     if (!pickup) return;
@@ -282,27 +346,17 @@ export default function App() {
     );
   }
 
+  const activeTariffObj = tariffs.find((t) => t.id === selectedTariff);
+
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-50 relative overflow-hidden">
       {!online && (
         <div className="bg-rose-600 text-white text-xs text-center py-1.5 px-3 z-50">
-          Internet aloqasi uzildi. Qayta ulanish kutilmoqda...
+          Internet aloqasi mavjud emas. Tarmoqni tekshiring.
         </div>
       )}
 
-      {gpsHint && !activeOrder && (
-        <div className="bg-amber-50 border-b border-amber-200 px-3 py-2 text-[11px] text-amber-900 flex items-center justify-between gap-2 z-40">
-          <span>{gpsHint}</span>
-          <button
-            type="button"
-            onClick={detectGpsLocation}
-            className="px-2.5 py-1 rounded bg-amber-300 text-slate-900 font-medium shrink-0"
-          >
-            GPS aniqlash
-          </button>
-        </div>
-      )}
-
+      {/* Map Container */}
       <div className="flex-1 relative">
         <TaxiMap
           center={pickup ? [pickup.lat, pickup.lng] : [41.3111, 69.2797]}
@@ -324,17 +378,158 @@ export default function App() {
               setPickup({ address: `Tanlangan nuqta (${lat}, ${lng})`, lat, lng });
               setMapSelectTarget('dropoff');
             } else {
-              setDropoff({ address: `Borish manzili (${lat}, ${lng})`, lat, lng });
+              selectDestination({ address: `Borish manzili (${lat}, ${lng})`, lat, lng });
             }
           }}
         />
+
+        {/* Floating Top Search Bar (Yandex-style) */}
+        {!activeOrder && (
+          <div className="absolute top-3 left-3 right-3 z-[450] flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="flex-1 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl px-3.5 py-2.5 shadow-md flex items-center gap-2.5 text-left"
+            >
+              <MIcon name="search" className="text-[20px] text-amber-500" />
+              <span className="text-sm text-slate-700 truncate">
+                {dropoff ? dropoff.address : 'Qayerga boramiz?'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={detectGpsLocation}
+              aria-label="Joylashuvni aniqlash"
+              className="h-11 w-11 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 shadow-md flex items-center justify-center text-blue-600"
+            >
+              <MIcon name="my_location" className="text-[20px]" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Bottom Sheet matching existing Yagona Taxi design */}
+      {/* Address Search Drawer */}
+      {searchOpen && (
+        <div className="fixed inset-0 bg-white z-[600] flex flex-col p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(false)}
+              className="p-2 rounded-lg bg-slate-100 text-slate-700"
+            >
+              <MIcon name="arrow_back" className="text-[20px]" />
+            </button>
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Manzil nomini yozing..."
+              className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-100 text-sm outline-none"
+            />
+          </div>
+
+          {/* Favorites: Uy / Ish */}
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                if (favPlaces.home) selectDestination(favPlaces.home);
+                else if (dropoff) saveFavorite('home', dropoff);
+              }}
+              className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-left"
+            >
+              <MIcon name="home" className="text-[18px] text-blue-600" />
+              <div className="truncate">
+                <div className="font-medium text-slate-900">Uy</div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {favPlaces.home ? favPlaces.home.address : 'Saqlash uchun belgilang'}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (favPlaces.work) selectDestination(favPlaces.work);
+                else if (dropoff) saveFavorite('work', dropoff);
+              }}
+              className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2 text-left"
+            >
+              <MIcon name="work" className="text-[18px] text-amber-600" />
+              <div className="truncate">
+                <div className="font-medium text-slate-900">Ish</div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {favPlaces.work ? favPlaces.work.address : 'Saqlash uchun belgilang'}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              setMapSelectTarget('dropoff');
+            }}
+            className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-700 text-xs font-medium flex items-center gap-2"
+          >
+            <MIcon name="pin_drop" className="text-[18px]" />
+            Xarita orqali tanlash
+          </button>
+
+          <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
+            {searchingAddr && <div className="text-slate-500 p-2">Qidirilmoqda...</div>}
+            {searchResults.map((r, i) => (
+              <button
+                key={`${r.lat}_${r.lng}_${i}`}
+                type="button"
+                onClick={() => selectDestination({ address: r.name, lat: r.lat, lng: r.lng })}
+                className="w-full p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-left flex items-center gap-2.5"
+              >
+                <MIcon name="location_on" className="text-[18px] text-slate-500" />
+                <span className="text-slate-900">{r.name}</span>
+              </button>
+            ))}
+            {searchQuery.trim().length < 2 &&
+              recentPlaces.map((r, i) => (
+                <button
+                  key={`rec_${i}`}
+                  type="button"
+                  onClick={() => selectDestination(r)}
+                  className="w-full p-3 rounded-xl bg-white border border-slate-200 text-left flex items-center gap-2.5"
+                >
+                  <MIcon name="history" className="text-[18px] text-slate-400" />
+                  <span className="text-slate-800 truncate">{r.address}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet */}
       <div className="bg-white/95 backdrop-blur-md border-t border-slate-200/80 rounded-t-2xl shadow-lg p-4 space-y-3 z-30 max-h-[55vh] overflow-y-auto">
+        {gpsHint && !activeOrder && (
+          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+            <span>{gpsHint}</span>
+            <button
+              type="button"
+              onClick={detectGpsLocation}
+              className="px-2.5 py-1 rounded bg-amber-300 text-slate-900 font-medium shrink-0"
+            >
+              Qayta urinish
+            </button>
+          </div>
+        )}
+
         {error && (
-          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-            {error}
+          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => initGuestSession()}
+              className="px-2.5 py-1 rounded bg-rose-600 text-white font-medium shrink-0"
+            >
+              Qayta urinish
+            </button>
           </div>
         )}
 
@@ -350,30 +545,23 @@ export default function App() {
                     : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                <div className="text-[10px] text-slate-500 uppercase">Turgan manzil (A)</div>
+                <div className="text-[10px] text-slate-500 uppercase">Olib ketish (A)</div>
                 <div className="truncate font-medium text-slate-900">
-                  {pickup ? pickup.address : gpsStatus === 'checking' ? 'GPS aniqlanmoqda...' : 'Xaritadan tanlang'}
+                  {pickup
+                    ? pickup.address
+                    : gpsStatus === 'checking'
+                      ? 'GPS aniqlanmoqda...'
+                      : 'Xaritadan tanlang'}
                 </div>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setOpenTrip(false);
-                  setMapSelectTarget('dropoff');
-                }}
-                className={`p-2.5 rounded-lg border text-left ${
-                  mapSelectTarget === 'dropoff' && !openTrip
-                    ? 'bg-amber-50 border-amber-300'
-                    : 'bg-slate-50 border-slate-200'
-                }`}
+                onClick={() => setSearchOpen(true)}
+                className="p-2.5 rounded-lg border bg-slate-50 border-slate-200 text-left"
               >
                 <div className="text-[10px] text-slate-500 uppercase">Borish manzili (B)</div>
                 <div className="truncate font-medium text-slate-900">
-                  {openTrip
-                    ? 'Erkin yo‘nalish'
-                    : dropoff
-                      ? dropoff.address
-                      : 'Xaritadan tanlang'}
+                  {openTrip ? 'Erkin yo‘nalish' : dropoff ? dropoff.address : 'Qayerga boramiz?'}
                 </div>
               </button>
             </div>
@@ -409,17 +597,31 @@ export default function App() {
                       : 'bg-white border-slate-200 text-slate-600'
                   }`}
                 >
-                  <div className="font-medium">{tar.name}</div>
-                  <div className="text-sm font-medium text-slate-900">
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium">{tar.name}</span>
+                    <MIcon name="directions_car" className="text-[16px] text-amber-600" />
+                  </div>
+                  <div className="text-sm font-medium text-slate-900 mt-0.5">
                     {formatSum(
                       !openTrip && estimate && tar.id === selectedTariff
                         ? estimate.estimatedPrice
                         : tar.base_fare,
                     )}
                   </div>
+                  <div className="text-[10px] text-slate-500">
+                    Kutish: {formatSum(tar.wait_rate_per_min)}/daq
+                  </div>
                 </button>
               ))}
             </div>
+
+            {activeTariffObj && (
+              <div className="text-[11px] text-slate-500 flex justify-between px-1">
+                <span>Boshlang‘ich: {formatSum(activeTariffObj.base_fare)}</span>
+                <span>1 km: {formatSum(activeTariffObj.per_km_rate)}</span>
+                <span>Bepul kutish: 60 s</span>
+              </div>
+            )}
 
             {unpaidDebt > 0 && (
               <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2 text-xs">
@@ -458,6 +660,13 @@ export default function App() {
                 {activeOrder.status === 'in_progress' && 'Safar davom etmoqda'}
                 {activeOrder.status === 'completed' && 'Safar yakunlandi'}
               </div>
+              {activeOrder.driver_first_name && (
+                <div className="text-slate-700 pt-1">
+                  {activeOrder.driver_first_name} • {activeOrder.vehicle_brand}{' '}
+                  {activeOrder.vehicle_model} ({activeOrder.vehicle_color}) •{' '}
+                  <span className="font-mono">{activeOrder.vehicle_plate}</span>
+                </div>
+              )}
               {['arrived', 'waiting'].includes(activeOrder.status) && (
                 <div className="pt-1">
                   {waitCountdown > 0 ? (

@@ -220,3 +220,52 @@ export async function fetchRoadRoutes(
     },
   ];
 }
+
+export async function geocodeAddress(query: string): Promise<
+  Array<{ name: string; lat: number; lng: number }>
+> {
+  const q = (query || '').trim();
+  if (q.length < 2) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=uz&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'YagonaTaxi/1.0 (https://yagonataxi.uz)' },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as any[];
+    return (data || []).map((item) => ({
+      name: String(item.display_name || '').split(',').slice(0, 3).join(',').trim(),
+      lat: Number(Number(item.lat).toFixed(5)),
+      lng: Number(Number(item.lon).toFixed(5)),
+    }));
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function reverseGeocode(lat: number, lng: number): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`;
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'YagonaTaxi/1.0 (https://yagonataxi.uz)' },
+    });
+    if (!res.ok) return `GPS (${lat}, ${lng})`;
+    const data = (await res.json()) as any;
+    if (data?.display_name) {
+      return String(data.display_name).split(',').slice(0, 3).join(',').trim();
+    }
+    return `GPS (${lat}, ${lng})`;
+  } catch {
+    return `GPS (${lat}, ${lng})`;
+  } finally {
+    clearTimeout(timer);
+  }
+}
