@@ -6,6 +6,9 @@ import { OrdersService } from '../src/orders/orders.service';
 import { CargoService } from '../src/cargo/cargo.service';
 import { FinanceService } from '../src/finance/finance.service';
 import { FinanceController } from '../src/finance/finance.controller';
+import { PublicOrdersController } from '../src/orders/public-orders.controller';
+import { AdminController } from '../src/admin/admin.controller';
+import { AuthController } from '../src/auth/auth.controller';
 import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
 
 function createMockGateway() {
@@ -478,5 +481,58 @@ describe('Yagona Taxi Core Business Logic', () => {
     dbService.db.prepare(`UPDATE orders SET arrived_at = ? WHERE id = ?`).run(arrived141sAgo, drvCancelOrd.id);
     finOrders.transitionStatus(drvCancelOrd.id, 'usr_drv_1', 'driver', 'cancelled');
     assert.equal(finance.getCustomerDebtsByUserId('usr_cust_1').total_unpaid, 0);
+  });
+
+  it('Android-ready: guest phone-only ordering without registration & admin-only driver creation', async () => {
+    const gateway = createMockGateway();
+    const finance = new FinanceService(dbService, gateway);
+    const finOrders = new OrdersService(dbService, gateway, finance);
+    const pubController = new PublicOrdersController(finOrders, finance, dbService);
+    const adminController = new AdminController(dbService, finOrders);
+    const authService = new AuthService(dbService);
+    const authController = new AuthController(authService);
+
+    // 1. Driver self-registration is blocked; Admin creates driver + wallet
+    assert.throws(() => authController.registerDriver(), /faqat administrator/);
+
+    const createdDrv = adminController.createDriver(
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin' } },
+      {
+        phone: '+998907778899',
+        firstName: 'Anvar',
+        lastName: 'Toshmatov',
+        passportNumber: 'AB1234567',
+        licenseNumber: 'DL7778899',
+        serviceType: 'passenger',
+        brand: 'Chevrolet',
+        model: 'Onix',
+        plateNumber: '01A777AA',
+        color: 'Qora',
+        putOnline: true,
+      },
+    ) as any;
+    assert.equal(createdDrv.ok, true);
+    const drvRow = dbService.db
+      .prepare(`SELECT verification_status FROM drivers WHERE id = ?`)
+      .get(createdDrv.driverId) as { verification_status: string };
+    assert.equal(drvRow.verification_status, 'approved');
+    assert.ok(finance.getWalletSummary(createdDrv.driverId).wallet);
+
+    // 2. Guest customer orders with ONLY contact phone (no registration/OTP)
+    const guestRes = await pubController.createGuestOrder({
+      phone: '90 888 77 66',
+      pickupAddress: 'Chilonzor',
+      dropoffAddress: 'Oybek metro',
+      pickupLat: 41.2747,
+      pickupLng: 69.2044,
+      dropoffLat: 41.2981,
+      dropoffLng: 69.2725,
+    });
+    assert.equal(guestRes.phone, '+998908887766');
+    assert.ok(guestRes.customerToken);
+    assert.equal(guestRes.order.status, 'searching');
+
+    const fetched = pubController.getGuestOrder(guestRes.order.id, '+998908887766') as any;
+    assert.equal(fetched.id, guestRes.order.id);
   });
 });

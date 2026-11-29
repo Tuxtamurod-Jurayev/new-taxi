@@ -7,7 +7,10 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { DatabaseService, uid } from '../database/database.service';
+import * as jwt from 'jsonwebtoken';
+import { DatabaseService, hashPassword, uid } from '../database/database.service';
+import { JWT_SECRET } from '../common/auth.guard';
+import { normalizePhone } from '../auth/auth.service';
 import {
   calculateFare,
   computeIdleWaitCharge,
@@ -1254,5 +1257,96 @@ export class OrdersService {
     return this.database.db
       .prepare(`SELECT * FROM notification_settings WHERE id = 'default'`)
       .get();
+  }
+
+  ensureGuestCustomerByPhone(rawPhone: string, firstName?: string) {
+    const phone = normalizePhone(rawPhone);
+    if (!phone) {
+      throw new BadRequestException("Bog‘lanish uchun to‘g‘ri telefon raqamini kiriting");
+    }
+
+    const db = this.database.db;
+    let user = db.prepare(`SELECT * FROM users WHERE phone = ?`).get(phone) as any;
+    if (!user) {
+      const userId = uid('usr');
+      db.prepare(
+        `INSERT INTO users (id, phone, first_name, last_name, password_hash)
+         VALUES (?, ?, ?, '', ?)`,
+      ).run(userId, phone, (firstName || 'Mijoz').trim(), hashPassword('123456'));
+      user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(userId);
+    }
+
+    const custRole = db.prepare(`SELECT id FROM roles WHERE name = 'customer'`).get() as
+      | { id: number }
+      | undefined;
+    if (custRole) {
+      db.prepare(`INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)`).run(
+        user.id,
+        custRole.id,
+      );
+    }
+
+    let customer = db
+      .prepare(`SELECT * FROM customers WHERE user_id = ?`)
+      .get(user.id) as any;
+    if (!customer) {
+      const custId = uid('cust');
+      db.prepare(`INSERT INTO customers (id, user_id) VALUES (?, ?)`).run(custId, user.id);
+      customer = db.prepare(`SELECT * FROM customers WHERE id = ?`).get(custId);
+    }
+
+    const token = jwt.sign(
+      { sub: user.id, phone, activeRole: 'customer', roles: ['customer'] },
+      JWT_SECRET,
+      { expiresIn: '30d' },
+    );
+    return { userId: user.id, customerId: customer.id, phone, token };
+  }
+
+  async createGuestOrder(body: {
+    phone: string;
+    firstName?: string;
+    pickupAddress: string;
+    dropoffAddress?: string;
+    pickupLat: number;
+    pickupLng: number;
+    dropoffLat?: number;
+    dropoffLng?: number;
+    tariffId?: string;
+    destinationType?: 'standard' | 'open_trip';
+    idempotencyKey?: string;
+  }) {
+    const guest = this.ensureGuestCustomerByPhone(body.phone, body.firstName);
+    const order = await this.createOrder(guest.userId, {
+      ...body,
+      paymentMethod: 'cash',
+    });
+    return {
+      order,
+      customerToken: guest.token,
+      phone: guest.phone,
+    };
+  }
+
+  getGuestOrder(orderId: string, rawPhone: string) {
+    const phone = normalizePhone(rawPhone);
+    if (!phone) throw new BadRequestException("Telefon raqami noto‘g‘ri");
+    const user = this.database.db
+      .prepare(`SELECT id FROM users WHERE phone = ?`)
+      .get(phone) as { id: string } | undefined;
+    if (!user) throw new NotFoundException('Buyurtma topilmadi');
+    return this.getOrderForUser(orderId, user.id, 'customer');
+  }
+
+  cancelGuestOrder(orderId: string, rawPhone: string, reason?: string) {
+    const phone = normalizePhone(rawPhone);
+    if (!phone) throw new BadRequestException("Telefon raqami noto‘g‘ri");
+    const user = this.database.db
+      .prepare(`SELECT id FROM users WHERE phone = ?`)
+      .get(phone) as { id: string } | undefined;
+    if (!user) throw new NotFoundException('Buyurtma topilmadi');
+    const order = this.transitionStatus(orderId, user.id, 'customer', 'cancelled', { reason });
+    const debt = this.finance ? this.finance.getCustomerDebtsByUserId(user.id) : null;
+    return { order, debt };
   }
 }

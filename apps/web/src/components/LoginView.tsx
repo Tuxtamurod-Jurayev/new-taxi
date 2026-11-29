@@ -13,36 +13,6 @@ interface LoginViewProps {
 
 const DEMO_ACCOUNTS = [
   {
-    labelUz: 'Mijoz (Aziza)',
-    labelRu: 'Клиент (Азиза)',
-    phone: '+998901000002',
-    badge: 'Customer',
-    icon: 'person',
-    iconBg: 'bg-emerald-100 text-emerald-700',
-    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-    cardBorder: 'hover:border-emerald-400',
-  },
-  {
-    labelUz: 'Haydovchi + Mijoz (Jasur)',
-    labelRu: 'Водитель + Клиент (Жасур)',
-    phone: '+998901000003',
-    badge: 'Driver + Customer',
-    icon: 'directions_car',
-    iconBg: 'bg-amber-100 text-amber-700',
-    badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
-    cardBorder: 'hover:border-amber-400',
-  },
-  {
-    labelUz: 'Haydovchi 2 (Bobur)',
-    labelRu: 'Водитель 2 (Бобур)',
-    phone: '+998901000004',
-    badge: 'Driver',
-    icon: 'directions_car',
-    iconBg: 'bg-blue-100 text-blue-700',
-    badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
-    cardBorder: 'hover:border-blue-400',
-  },
-  {
     labelUz: 'Administrator (Sardor)',
     labelRu: 'Администратор (Сардор)',
     phone: '+998901000001',
@@ -56,8 +26,8 @@ const DEMO_ACCOUNTS = [
 
 export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
   const t = T[lang];
-  const [mode, setMode] = useState<'otp' | 'password'>('otp');
-  const [phone, setPhone] = useState('+998901000002');
+  const [mode, setMode] = useState<'otp' | 'password'>('password');
+  const [phone, setPhone] = useState('+998901000001');
   const [password, setPassword] = useState('123456');
   const [showPassword, setShowPassword] = useState(false);
   const [otpSent, setOtpSent] = useState(false);

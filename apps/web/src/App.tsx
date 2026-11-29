@@ -6,12 +6,6 @@ import { LoginView } from './components/LoginView';
 import { MIcon } from './components/MIcon';
 import { YagonaLogo } from './components/YagonaLogo';
 
-const CustomerDashboard = lazy(() =>
-  import('./components/CustomerDashboard').then((m) => ({ default: m.CustomerDashboard })),
-);
-const DriverDashboard = lazy(() =>
-  import('./components/DriverDashboard').then((m) => ({ default: m.DriverDashboard })),
-);
 const AdminDashboard = lazy(() =>
   import('./components/AdminDashboard').then((m) => ({ default: m.AdminDashboard })),
 );
@@ -153,26 +147,37 @@ export function App() {
             </div>
           }
         >
-          {activeRole === 'customer' && (
-            <CustomerDashboard
-              lang={lang}
-              profile={auth}
-              socket={socket}
-              onProfileUpdated={(res) => {
-                setToken(res.token);
-                setAuth(res);
-              }}
-            />
+          {activeRole === 'admin' ? (
+            <AdminDashboard socket={socket} />
+          ) : (
+            <div className="h-[calc(100vh-64px)] flex items-center justify-center p-6">
+              <div className="max-w-md w-full bg-white border border-slate-200 rounded-lg p-6 text-center space-y-3 shadow-xs">
+                <MIcon name="admin_panel_settings" className="text-[36px] text-blue-600 mx-auto" />
+                <div className="text-base font-medium text-slate-900">
+                  Faqat Administrator Paneli
+                </div>
+                <p className="text-xs text-slate-600">
+                  Ushbu veb-platforma faqat administratorlar uchun mo‘ljallangan. Mijoz va haydovchi
+                  xizmatlari alohida Android ilovalari orqali ishlaydi.
+                </p>
+                {auth.roles?.includes('admin') ? (
+                  <button
+                    onClick={() => handleSwitchRole('admin')}
+                    className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer"
+                  >
+                    Administrator rejimiga o‘tish
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleLogout}
+                    className="w-full py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium cursor-pointer"
+                  >
+                    Chiqish
+                  </button>
+                )}
+              </div>
+            </div>
           )}
-          {activeRole === 'driver' && (
-            <DriverDashboard
-              lang={lang}
-              currentUserId={auth.user.id}
-              socket={socket}
-              onLogout={handleLogout}
-            />
-          )}
-          {activeRole === 'admin' && <AdminDashboard socket={socket} />}
         </Suspense>
       </main>
     </div>

@@ -234,6 +234,13 @@ export class AdminController {
       )
       .run(driverId);
 
+    this.database.db
+      .prepare(
+        `INSERT OR IGNORE INTO driver_wallets (id, driver_id, balance, reserved_balance, currency, status)
+         VALUES (?, ?, 0, 0, 'UZS', 'active')`,
+      )
+      .run(uid('wal'), driverId);
+
     this.logAction(req.user.sub, 'create_driver', 'driver', driverId, {
       phone,
       serviceType,

@@ -969,63 +969,21 @@ export function CustomerDashboard({
                         {activeOrder.trip_distance_km ?? 0} km
                       </span>
                     </div>
-                    <div className="flex justify-between text-base font-semibold">
-                      <span>Umumiy to‘lov:</span>
+                    <div className="flex justify-between text-base font-medium">
+                      <span>Umumiy to‘lov (naqd):</span>
                       <span className="text-blue-600">
                         {formatSum(activeOrder.payment_amount ?? activeOrder.trip_final_price)}
                       </span>
                     </div>
-                    {activeOrder.payment_status !== 'paid' && (
-                      <button
-                        onClick={handlePayCard}
-                        className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs cursor-pointer"
-                      >
-                        {t.payCardBtn}
-                      </button>
-                    )}
-
-                    {!activeOrder.rating_score ? (
-                      <div className="pt-2 border-t border-slate-200 space-y-2">
-                        <div className="text-xs font-medium">{t.rateDriverTitle}</div>
-                        <div className="flex gap-1.5">
-                          {[1, 2, 3, 4, 5].map((s) => (
-                            <button
-                              key={s}
-                              onClick={() => setRatingScore(s)}
-                              className={`p-1.5 rounded border cursor-pointer ${
-                                ratingScore >= s
-                                  ? 'bg-amber-50 border-amber-400 text-amber-500'
-                                  : 'border-slate-200 text-slate-400'
-                              }`}
-                            >
-                              <MIcon name="star" filled={ratingScore >= s} className="text-[18px]" />
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          value={ratingComment}
-                          onChange={(e) => setRatingComment(e.target.value)}
-                          placeholder="Izoh qoldiring..."
-                          className="w-full px-3 py-2 rounded-lg bg-white border border-slate-200 text-xs"
-                        />
-                        <button
-                          onClick={handleRate}
-                          className="w-full py-2 rounded-lg bg-amber-400 text-slate-900 font-medium text-xs cursor-pointer"
-                        >
-                          {t.submitRating}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          setActiveOrder(null);
-                          setComplaintSent(false);
-                        }}
-                        className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer transition"
-                      >
-                        Yangi buyurtma berish
-                      </button>
-                    )}
+                    <button
+                      onClick={() => {
+                        setActiveOrder(null);
+                        setComplaintSent(false);
+                      }}
+                      className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium cursor-pointer transition"
+                    >
+                      Yangi buyurtma berish
+                    </button>
 
                     {!complaintSent ? (
                       <div className="pt-2 border-t border-slate-200/70 flex gap-1.5">

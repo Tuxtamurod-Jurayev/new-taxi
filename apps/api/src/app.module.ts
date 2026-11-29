@@ -5,6 +5,7 @@ import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
 import { OrdersService } from './orders/orders.service';
 import { OrdersController } from './orders/orders.controller';
+import { PublicOrdersController } from './orders/public-orders.controller';
 import { DriverController } from './driver/driver.controller';
 import { AdminController } from './admin/admin.controller';
 import { CargoService } from './cargo/cargo.service';
@@ -26,6 +27,7 @@ import { FinanceController } from './finance/finance.controller';
     HealthController,
     AuthController,
     OrdersController,
+    PublicOrdersController,
     DriverController,
     AdminController,
     CargoController,
