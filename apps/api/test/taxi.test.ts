@@ -14,6 +14,8 @@ import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGps
 function createMockGateway() {
   return {
     emitNewOrderToDrivers: () => {},
+    emitOrderOfferToDriver: () => {},
+    emitOrderOfferExpired: () => {},
     emitOrderClosedToDrivers: () => {},
     emitOrderUpdated: () => {},
     emitDriverLocation: () => {},
@@ -534,5 +536,57 @@ describe('Yagona Taxi Core Business Logic', () => {
 
     const fetched = pubController.getGuestOrder(guestRes.order.id, '+998908887766') as any;
     assert.equal(fetched.id, guestRes.order.id);
+  });
+
+  it('Guest APK & Nearest-Driver Dispatch: anonymous device session, sequential dispatch, reject -> next driver, admin dispatch settings', async () => {
+    const gateway = createMockGateway();
+    const finance = new FinanceService(dbService, gateway);
+    const finOrders = new OrdersService(dbService, gateway, finance);
+    const pubController = new PublicOrdersController(finOrders, finance, dbService);
+    const adminController = new AdminController(dbService, finOrders);
+
+    // 1. Anonymous guest session without phone or password
+    const sess1 = pubController.createOrRestoreGuestSession({ deviceId: 'android-device-uuid-001' });
+    assert.ok(sess1.guestId);
+    assert.ok(sess1.token);
+    assert.equal(sess1.activeOrder, null);
+
+    // Same device restores the exact same guest session
+    const sess2 = pubController.createOrRestoreGuestSession({ deviceId: 'android-device-uuid-001' });
+    assert.equal(sess2.guestId, sess1.guestId);
+
+    // 2. Position drv_1 closer (0.2 km) and drv_2 farther (5 km), both online & funded
+    dbService.db.prepare(`UPDATE driver_wallets SET balance = 50000 WHERE driver_id IN ('drv_1', 'drv_2')`).run();
+    dbService.db.prepare(`UPDATE drivers SET is_online = 1, is_busy = 0, service_type = 'passenger' WHERE id IN ('drv_1', 'drv_2')`).run();
+    dbService.db.prepare(`UPDATE driver_locations SET lat = 41.3112, lng = 69.2798 WHERE driver_id = 'drv_1'`).run();
+    dbService.db.prepare(`UPDATE driver_locations SET lat = 41.3550, lng = 69.3300 WHERE driver_id = 'drv_2'`).run();
+
+    // 3. Create order via anonymous guest userId -> offered ONLY to drv_1 first
+    const ord = await finOrders.createOrder(sess1.userId, {
+      pickupAddress: 'Amir Temur',
+      dropoffAddress: 'Chorsu',
+      pickupLat: 41.3111,
+      pickupLng: 69.2797,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+    });
+    assert.equal(finOrders.getAvailableOrders('usr_drv_1').length, 1);
+    assert.equal(finOrders.getAvailableOrders('usr_drv_2').length, 0);
+
+    // 4. drv_1 rejects -> automatically dispatches to drv_2
+    finOrders.rejectOrderOffer(ord.id, 'usr_drv_1');
+    assert.equal(finOrders.getAvailableOrders('usr_drv_1').length, 0);
+    assert.equal(finOrders.getAvailableOrders('usr_drv_2').length, 1);
+
+    // 5. Reopening APK restores active order
+    const restored = pubController.createOrRestoreGuestSession({ deviceId: 'android-device-uuid-001' });
+    assert.equal(restored.activeOrder?.id, ord.id);
+
+    // 6. Admin updates dispatch settings & audit log records it
+    const updatedDs = adminController.updateDispatchSettings(
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin', roles: ['admin'] } },
+      { first_driver_timeout_sec: 15, batch_size: 1 },
+    ) as any;
+    assert.equal(updatedDs.first_driver_timeout_sec, 15);
   });
 });

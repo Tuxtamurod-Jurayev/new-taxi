@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Yagona Taxi</string>
+    <string name="title_activity_main">Yagona Taxi</string>
+    <string name="package_name">uz.yagonataxi.customer</string>
+    <string name="custom_url_scheme">uz.yagonataxi.customer</string>
+</resources>

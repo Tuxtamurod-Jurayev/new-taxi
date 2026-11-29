@@ -42,6 +42,11 @@ export class PublicOrdersController {
     return this.ordersService.estimateFare(body);
   }
 
+  @Post('guest/session')
+  createOrRestoreGuestSession(@Body() body: { deviceId: string }) {
+    return this.ordersService.ensureAnonymousGuestSession(body.deviceId);
+  }
+
   @Post('orders')
   createGuestOrder(@Body() body: any) {
     return this.ordersService.createGuestOrder(body);

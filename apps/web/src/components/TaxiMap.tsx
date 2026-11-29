@@ -41,10 +41,21 @@ function makeCircleIcon(color: string, label: string) {
   });
 }
 
-function makeCarIcon(bgColor = '#fef08a', stroke = '#1e293b') {
+function calcBearing(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const dLng = toRad(lng2 - lng1);
+  const y = Math.sin(dLng) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function makeCarIcon(bgColor = '#fef08a', stroke = '#1e293b', heading = 0) {
   return L.divIcon({
     className: '',
-    html: `<div style="width:34px;height:34px;border-radius:9999px;background:${bgColor};border:2.5px solid #ffffff;box-shadow:0 4px 14px rgba(15,23,42,.22);display:flex;align-items:center;justify-content:center;transition:transform .25s ease;">
+    html: `<div style="width:36px;height:36px;border-radius:9999px;background:${bgColor};border:2.5px solid #ffffff;box-shadow:0 4px 14px rgba(15,23,42,.22);display:flex;align-items:center;justify-content:center;transform:rotate(${heading}deg);transition:transform .25s ease;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="${stroke}" stroke="${stroke}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
         <rect x="6" y="3" width="12" height="18" rx="4" fill="${stroke}" />
         <rect x="8" y="6" width="8" height="4" rx="1" fill="#ffffff" />
@@ -53,8 +64,8 @@ function makeCarIcon(bgColor = '#fef08a', stroke = '#1e293b') {
         <circle cx="16" cy="4.2" r="0.8" fill="#fef08a" />
       </svg>
     </div>`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
   });
 }
 
@@ -73,6 +84,9 @@ export function TaxiMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const activeMarkerRef = useRef<L.Marker | null>(null);
+  const lastActivePosRef = useRef<{ lat: number; lng: number; heading: number } | null>(null);
+  const animFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -157,11 +171,48 @@ export function TaxiMap({
     }
 
     if (activeDriver) {
-      L.marker([activeDriver.lat, activeDriver.lng], {
-        icon: makeCarIcon('#fde047', '#0f172a'),
-      })
-        .bindPopup(activeDriver.label || 'Haydovchi')
-        .addTo(group);
+      const prevPos = lastActivePosRef.current;
+      const moved =
+        prevPos &&
+        (Math.abs(prevPos.lat - activeDriver.lat) > 0.00001 ||
+          Math.abs(prevPos.lng - activeDriver.lng) > 0.00001);
+      const nextHeading = moved
+        ? calcBearing(prevPos!.lat, prevPos!.lng, activeDriver.lat, activeDriver.lng)
+        : prevPos?.heading ?? 0;
+
+      if (!activeMarkerRef.current) {
+        activeMarkerRef.current = L.marker([activeDriver.lat, activeDriver.lng], {
+          icon: makeCarIcon('#fde047', '#0f172a', nextHeading),
+        })
+          .bindPopup(activeDriver.label || 'Haydovchi')
+          .addTo(map);
+        lastActivePosRef.current = { lat: activeDriver.lat, lng: activeDriver.lng, heading: nextHeading };
+      } else {
+        activeMarkerRef.current.setIcon(makeCarIcon('#fde047', '#0f172a', nextHeading));
+        if (moved && prevPos) {
+          if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+          const startLat = prevPos.lat;
+          const startLng = prevPos.lng;
+          const endLat = activeDriver.lat;
+          const endLng = activeDriver.lng;
+          const startTime = performance.now();
+          const durationMs = 900;
+          const step = (now: number) => {
+            const t = Math.min(1, (now - startTime) / durationMs);
+            const curLat = startLat + (endLat - startLat) * t;
+            const curLng = startLng + (endLng - startLng) * t;
+            activeMarkerRef.current?.setLatLng([curLat, curLng]);
+            if (t < 1) {
+              animFrameRef.current = requestAnimationFrame(step);
+            }
+          };
+          animFrameRef.current = requestAnimationFrame(step);
+        } else {
+          activeMarkerRef.current.setLatLng([activeDriver.lat, activeDriver.lng]);
+        }
+        lastActivePosRef.current = { lat: activeDriver.lat, lng: activeDriver.lng, heading: nextHeading };
+      }
+
       bounds.push([activeDriver.lat, activeDriver.lng]);
 
       if (showApproachLine && pickup) {
@@ -173,6 +224,10 @@ export function TaxiMap({
           { color: '#2563eb', weight: 4, dashArray: '6 6', opacity: 0.9 },
         ).addTo(group);
       }
+    } else if (activeMarkerRef.current) {
+      activeMarkerRef.current.remove();
+      activeMarkerRef.current = null;
+      lastActivePosRef.current = null;
     }
 
     for (const d of nearbyDrivers) {

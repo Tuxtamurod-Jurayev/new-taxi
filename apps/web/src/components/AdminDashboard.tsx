@@ -33,6 +33,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   const [cargoOrders, setCargoOrders] = useState<any[]>([]);
   const [cargoVehicles, setCargoVehicles] = useState<any[]>([]);
   const [settings, setSettings] = useState<any | null>(null);
+  const [dispatchSettings, setDispatchSettings] = useState<any | null>(null);
   const [reports, setReports] = useState<any | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [newDriver, setNewDriver] = useState({
@@ -51,7 +52,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   });
 
   async function loadAll() {
-    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg] = await Promise.all([
+    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg] = await Promise.all([
       apiFetch('/api/admin/dashboard'),
       apiFetch('/api/admin/drivers'),
       apiFetch('/api/admin/customers'),
@@ -63,6 +64,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       apiFetch('/api/admin/cargo-orders'),
       apiFetch('/api/admin/cargo-vehicles'),
       apiFetch('/api/admin/settings'),
+      apiFetch('/api/admin/dispatch-settings').catch(() => null),
     ]);
     setDashboard(dash);
     setDrivers(drv);
@@ -75,6 +77,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     setCargoOrders(crgOrd);
     setCargoVehicles(crgVeh);
     setSettings(cfg);
+    if (dsCfg) setDispatchSettings(dsCfg);
   }
 
   useEffect(() => {
@@ -715,10 +718,69 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               });
               setSettings(updated);
             }}
-            className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-semibold cursor-pointer"
+            className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-medium cursor-pointer"
           >
             Sozlamalarni saqlash
           </button>
+
+          {dispatchSettings && (
+            <div className="pt-4 border-t border-slate-200/70 space-y-3">
+              <div className="font-medium text-sm text-slate-900">
+                Eng yaqin haydovchiga navbatli yuborish (Dispatch)
+              </div>
+              <div className="grid sm:grid-cols-4 gap-3 text-xs">
+                {[
+                  { key: 'first_driver_timeout_sec', label: '1-haydovchi javob vaqti (s)' },
+                  { key: 'next_driver_interval_sec', label: 'Keyingi haydovchi oralig‘i (s)' },
+                  { key: 'first_radius_km', label: '1-chaqiruv radiusi (km)' },
+                  { key: 'next_radius_km', label: 'Keyingi radius (km)' },
+                  { key: 'batch_size', label: 'Bir vaqtda haydovchi soni' },
+                  { key: 'max_search_sec', label: 'Maksimal qidiruv (s)' },
+                  { key: 'gps_freshness_sec', label: 'GPS yangilik chegarasi (s)' },
+                ].map((f) => (
+                  <div key={f.key}>
+                    <label className="block text-slate-500 mb-1">{f.label}</label>
+                    <input
+                      type="number"
+                      value={dispatchSettings[f.key]}
+                      onChange={(e) =>
+                        setDispatchSettings({
+                          ...dispatchSettings,
+                          [f.key]: Number(e.target.value),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                    />
+                  </div>
+                ))}
+                <div>
+                  <label className="block text-slate-500 mb-1">Saralash mezoni</label>
+                  <select
+                    value={dispatchSettings.sort_by}
+                    onChange={(e) =>
+                      setDispatchSettings({ ...dispatchSettings, sort_by: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                  >
+                    <option value="road_distance">Avtomobil yo‘li masofasi</option>
+                    <option value="eta">Yetib borish vaqti (ETA)</option>
+                  </select>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const updated = await apiFetch('/api/admin/dispatch-settings', {
+                    method: 'PUT',
+                    body: JSON.stringify(dispatchSettings),
+                  });
+                  setDispatchSettings(updated);
+                }}
+                className="px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer"
+              >
+                Dispatch sozlamalarini saqlash
+              </button>
+            </div>
+          )}
         </div>
       )}
 

@@ -106,6 +106,20 @@ export class DatabaseService implements OnModuleInit {
     if (!wsNames.has('status')) {
       this.db.exec(`ALTER TABLE waiting_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`);
     }
+
+    const orderColsGuest = this.db.prepare(`PRAGMA table_info(orders)`).all() as Array<{ name: string }>;
+    if (!orderColsGuest.some((c) => c.name === 'customer_guest_id')) {
+      this.db.exec(`ALTER TABLE orders ADD COLUMN customer_guest_id TEXT`);
+    }
+
+    const dlCols = this.db.prepare(`PRAGMA table_info(driver_locations)`).all() as Array<{ name: string }>;
+    const dlNames = new Set(dlCols.map((c) => c.name));
+    if (!dlNames.has('speed')) {
+      this.db.exec(`ALTER TABLE driver_locations ADD COLUMN speed REAL NOT NULL DEFAULT 0`);
+    }
+    if (!dlNames.has('accuracy')) {
+      this.db.exec(`ALTER TABLE driver_locations ADD COLUMN accuracy REAL NOT NULL DEFAULT 10`);
+    }
   }
 
   private createSchema() {
@@ -204,6 +218,7 @@ export class DatabaseService implements OnModuleInit {
       CREATE TABLE IF NOT EXISTS orders (
         id TEXT PRIMARY KEY,
         customer_id TEXT NOT NULL REFERENCES customers(id),
+        customer_guest_id TEXT,
         driver_id TEXT REFERENCES drivers(id),
         tariff_id TEXT NOT NULL REFERENCES tariffs(id),
         tariff_snapshot TEXT NOT NULL,
@@ -581,6 +596,42 @@ export class DatabaseService implements OnModuleInit {
       CREATE INDEX IF NOT EXISTS idx_order_commissions_driver ON order_commissions(driver_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_customer_debts_cust_status ON customer_debts(customer_id, status);
       CREATE INDEX IF NOT EXISTS idx_driver_comp_driver_status ON driver_compensations(driver_id, status);
+
+      CREATE TABLE IF NOT EXISTS guest_sessions (
+        id TEXT PRIMARY KEY,
+        device_id_hash TEXT UNIQUE NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_seen_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE IF NOT EXISTS driver_dispatch (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        driver_id TEXT NOT NULL REFERENCES drivers(id) ON DELETE CASCADE,
+        dispatch_position INTEGER NOT NULL,
+        distance_km REAL NOT NULL DEFAULT 0,
+        eta_minutes INTEGER NOT NULL DEFAULT 1,
+        offered_at TEXT NOT NULL DEFAULT (datetime('now')),
+        response_deadline TEXT NOT NULL,
+        response_status TEXT NOT NULL DEFAULT 'offered',
+        UNIQUE(order_id, driver_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS dispatch_settings (
+        id TEXT PRIMARY KEY,
+        first_driver_timeout_sec INTEGER NOT NULL DEFAULT 10,
+        next_driver_interval_sec INTEGER NOT NULL DEFAULT 10,
+        first_radius_km REAL NOT NULL DEFAULT 3,
+        next_radius_km REAL NOT NULL DEFAULT 10,
+        batch_size INTEGER NOT NULL DEFAULT 1,
+        max_search_sec INTEGER NOT NULL DEFAULT 180,
+        gps_freshness_sec INTEGER NOT NULL DEFAULT 120,
+        sort_by TEXT NOT NULL DEFAULT 'road_distance'
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_driver_dispatch_order_status ON driver_dispatch(order_id, response_status, dispatch_position);
     `);
   }
 
@@ -715,6 +766,13 @@ export class DatabaseService implements OnModuleInit {
       .prepare(
         `INSERT OR IGNORE INTO commission_settings (id, commission_percentage, minimum_balance, topup_limit)
          VALUES ('default', 10, 5000, 5000000)`,
+      )
+      .run();
+
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO dispatch_settings (id, first_driver_timeout_sec, next_driver_interval_sec, first_radius_km, next_radius_km, batch_size, max_search_sec, gps_freshness_sec, sort_by)
+         VALUES ('default', 10, 10, 3, 10, 1, 180, 120, 'road_distance')`,
       )
       .run();
 

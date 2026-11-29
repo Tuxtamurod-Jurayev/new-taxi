@@ -589,4 +589,54 @@ export class AdminController {
     this.logAction(req.user.sub, 'update_cargo_vehicle', 'cargo_vehicle', id, body);
     return this.database.db.prepare(`SELECT * FROM cargo_vehicles WHERE id = ?`).get(id);
   }
+
+  @Get('dispatch-settings')
+  getDispatchSettings() {
+    return this.database.db
+      .prepare(`SELECT * FROM dispatch_settings WHERE id = 'default'`)
+      .get();
+  }
+
+  @Put('dispatch-settings')
+  updateDispatchSettings(
+    @Req() req: { user: JwtPayload },
+    @Body()
+    body: {
+      first_driver_timeout_sec?: number;
+      next_driver_interval_sec?: number;
+      first_radius_km?: number;
+      next_radius_km?: number;
+      batch_size?: number;
+      max_search_sec?: number;
+      gps_freshness_sec?: number;
+      sort_by?: 'road_distance' | 'eta';
+    },
+  ) {
+    const cur = this.getDispatchSettings() as any;
+    this.database.db
+      .prepare(
+        `UPDATE dispatch_settings
+         SET first_driver_timeout_sec = ?,
+             next_driver_interval_sec = ?,
+             first_radius_km = ?,
+             next_radius_km = ?,
+             batch_size = ?,
+             max_search_sec = ?,
+             gps_freshness_sec = ?,
+             sort_by = ?
+         WHERE id = 'default'`,
+      )
+      .run(
+        Math.max(5, Number(body.first_driver_timeout_sec ?? cur.first_driver_timeout_sec ?? 10)),
+        Math.max(5, Number(body.next_driver_interval_sec ?? cur.next_driver_interval_sec ?? 10)),
+        Math.max(0.5, Number(body.first_radius_km ?? cur.first_radius_km ?? 3)),
+        Math.max(1, Number(body.next_radius_km ?? cur.next_radius_km ?? 10)),
+        Math.max(1, Number(body.batch_size ?? cur.batch_size ?? 1)),
+        Math.max(30, Number(body.max_search_sec ?? cur.max_search_sec ?? 180)),
+        Math.max(15, Number(body.gps_freshness_sec ?? cur.gps_freshness_sec ?? 120)),
+        body.sort_by === 'eta' ? 'eta' : 'road_distance',
+      );
+    this.logAction(req.user.sub, 'update_dispatch_settings', 'dispatch_settings', 'default', body);
+    return this.getDispatchSettings();
+  }
 }

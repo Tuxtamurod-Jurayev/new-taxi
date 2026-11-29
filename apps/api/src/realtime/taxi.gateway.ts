@@ -53,6 +53,14 @@ export class TaxiGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to('role:driver').to('role:admin').emit('order:new', order);
   }
 
+  emitOrderOfferToDriver(driverUserId: string, order: any) {
+    this.server.to(`user:${driverUserId}`).to('role:admin').emit('order:new', order);
+  }
+
+  emitOrderOfferExpired(driverUserId: string, orderId: string) {
+    this.server.to(`user:${driverUserId}`).emit('order:offer_expired', { orderId });
+  }
+
   emitOrderClosedToDrivers(orderId: string, acceptedDriverId: string) {
     this.server
       .to('role:driver')

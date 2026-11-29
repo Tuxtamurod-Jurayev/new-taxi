@@ -5,8 +5,10 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import * as jwt from 'jsonwebtoken';
 import { DatabaseService, hashPassword, uid } from '../database/database.service';
 import { JWT_SECRET } from '../common/auth.guard';
@@ -46,12 +48,47 @@ const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 };
 
 @Injectable()
-export class OrdersService {
+export class OrdersService implements OnModuleDestroy {
+  private readonly dispatchTimers = new Map<string, NodeJS.Timeout>();
+
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(TaxiGateway) private readonly gateway: TaxiGateway,
     @Optional() @Inject(FinanceService) private readonly finance?: FinanceService,
   ) {}
+
+  onModuleDestroy() {
+    for (const timer of this.dispatchTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.dispatchTimers.clear();
+  }
+
+  private clearDispatchTimer(orderId: string) {
+    const existing = this.dispatchTimers.get(orderId);
+    if (existing) {
+      clearTimeout(existing);
+      this.dispatchTimers.delete(orderId);
+    }
+  }
+
+  getDispatchSettings() {
+    return (
+      (this.database.db
+        .prepare(`SELECT * FROM dispatch_settings WHERE id = 'default'`)
+        .get() as any) || {
+        id: 'default',
+        first_driver_timeout_sec: 10,
+        next_driver_interval_sec: 10,
+        first_radius_km: 3,
+        next_radius_km: 10,
+        batch_size: 1,
+        max_search_sec: 180,
+        gps_freshness_sec: 120,
+        sort_by: 'road_distance',
+      }
+    );
+  }
 
   getActiveTariffs() {
     return this.database.db
@@ -410,8 +447,134 @@ export class OrdersService {
     }
 
     const fullOrder = this.getOrderDetails(orderId);
-    this.gateway.emitNewOrderToDrivers(fullOrder);
+    this.dispatchNextDriverBatch(orderId, true);
     return fullOrder;
+  }
+
+  dispatchNextDriverBatch(orderId: string, isFirst = false) {
+    this.clearDispatchTimer(orderId);
+    const db = this.database.db;
+    const order = db.prepare(`SELECT * FROM orders WHERE id = ?`).get(orderId) as any;
+    if (!order || order.status !== 'searching' || order.driver_id) return [];
+
+    const settings = this.getDispatchSettings();
+    const fullOrder = this.getOrderDetails(orderId);
+
+    // Expire previous offered rows for this order
+    const prevOffered = db
+      .prepare(
+        `SELECT dd.id, d.user_id FROM driver_dispatch dd
+         JOIN drivers d ON d.id = dd.driver_id
+         WHERE dd.order_id = ? AND dd.response_status = 'offered'`,
+      )
+      .all(orderId) as Array<{ id: string; user_id: string }>;
+    for (const prev of prevOffered) {
+      db.prepare(`UPDATE driver_dispatch SET response_status = 'timeout' WHERE id = ?`).run(prev.id);
+      this.gateway.emitOrderOfferExpired(prev.user_id, orderId);
+    }
+
+    const candidates = db
+      .prepare(
+        `SELECT d.id, d.user_id, dl.lat, dl.lng, dl.updated_at as loc_updated_at
+         FROM drivers d
+         JOIN users u ON u.id = d.user_id
+         JOIN driver_locations dl ON dl.driver_id = d.id
+         WHERE d.is_online = 1
+           AND d.is_busy = 0
+           AND d.verification_status = 'approved'
+           AND d.service_type = 'passenger'
+           AND u.is_blocked = 0
+           AND d.id NOT IN (SELECT driver_id FROM driver_dispatch WHERE order_id = ?)`,
+      )
+      .all(orderId) as Array<{
+      id: string;
+      user_id: string;
+      lat: number;
+      lng: number;
+      loc_updated_at: string;
+    }>;
+
+    const eligible = candidates
+      .filter((c) => !this.finance || this.finance.canDriverAcceptOrders(c.id).allowed)
+      .map((c) => {
+        const roadKm = estimateRoadDistanceKm(
+          c.lat,
+          c.lng,
+          order.pickup_lat,
+          order.pickup_lng,
+        );
+        const etaMin = Math.max(1, Math.round(roadKm * 2.5));
+        return { ...c, roadKm, etaMin };
+      })
+      .sort((a, b) =>
+        settings.sort_by === 'eta' ? a.etaMin - b.etaMin : a.roadKm - b.roadKm,
+      );
+
+    if (eligible.length === 0) {
+      // Fallback: if no un-dispatched drivers right now, broadcast to drivers room so newly online drivers see it
+      if (isFirst) {
+        this.gateway.emitNewOrderToDrivers(fullOrder);
+      }
+      return [];
+    }
+
+    const batchSize = Math.max(1, Number(settings.batch_size || 1));
+    const timeoutSec = Math.max(
+      5,
+      Number(isFirst ? settings.first_driver_timeout_sec : settings.next_driver_interval_sec) || 10,
+    );
+    const deadlineIso = new Date(Date.now() + timeoutSec * 1000).toISOString();
+    const maxPosRow = db
+      .prepare(`SELECT COALESCE(MAX(dispatch_position), 0) as m FROM driver_dispatch WHERE order_id = ?`)
+      .get(orderId) as { m: number };
+    let pos = Number(maxPosRow?.m || 0);
+
+    const batch = eligible.slice(0, batchSize);
+    for (const drv of batch) {
+      pos += 1;
+      db.prepare(
+        `INSERT OR IGNORE INTO driver_dispatch (id, order_id, driver_id, dispatch_position, distance_km, eta_minutes, response_deadline, response_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'offered')`,
+      ).run(uid('dd'), orderId, drv.id, pos, drv.roadKm, drv.etaMin, deadlineIso);
+
+      this.gateway.emitOrderOfferToDriver(drv.user_id, {
+        ...fullOrder,
+        dispatch_position: pos,
+        dispatch_distance_km: drv.roadKm,
+        dispatch_eta_minutes: drv.etaMin,
+        dispatch_deadline: deadlineIso,
+      });
+    }
+
+    const timer = setTimeout(() => {
+      try {
+        this.dispatchNextDriverBatch(orderId, false);
+      } catch {
+        // ignore timer cleanup errors
+      }
+    }, timeoutSec * 1000);
+    if (typeof timer.unref === 'function') timer.unref();
+    this.dispatchTimers.set(orderId, timer);
+
+    return batch;
+  }
+
+  rejectOrderOffer(orderId: string, userId: string) {
+    const driver = this.database.db
+      .prepare(`SELECT id FROM drivers WHERE user_id = ?`)
+      .get(userId) as { id: string } | undefined;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+
+    this.database.db
+      .prepare(
+        `UPDATE driver_dispatch SET response_status = 'rejected'
+         WHERE order_id = ? AND driver_id = ? AND response_status = 'offered'`,
+      )
+      .run(orderId, driver.id);
+    this.gateway.emitOrderOfferExpired(userId, orderId);
+
+    this.dispatchNextDriverBatch(orderId, false);
+    return { ok: true };
   }
 
   getAvailableOrders(userId: string) {
@@ -428,14 +591,22 @@ export class OrdersService {
 
     const rows = this.database.db
       .prepare(
-        `SELECT o.*, cu.first_name as customer_first_name, cu.last_name as customer_last_name, c.rating as customer_rating
+        `SELECT o.*, cu.first_name as customer_first_name, cu.last_name as customer_last_name, c.rating as customer_rating,
+                dd.response_status as dispatch_status, dd.response_deadline as dispatch_deadline
          FROM orders o
          JOIN customers c ON c.id = o.customer_id
          JOIN users cu ON cu.id = c.user_id
+         LEFT JOIN driver_dispatch dd ON dd.order_id = o.id AND dd.driver_id = ?
          WHERE o.status = 'searching' AND o.driver_id IS NULL
+           AND (
+             dd.response_status = 'offered'
+             OR NOT EXISTS (
+               SELECT 1 FROM driver_dispatch dd2 WHERE dd2.order_id = o.id AND dd2.response_status = 'offered'
+             )
+           )
          ORDER BY o.created_at DESC`,
       )
-      .all() as any[];
+      .all(driver.id) as any[];
 
     return rows.map((r) => ({ ...r, tariff_snapshot: JSON.parse(r.tariff_snapshot) }));
   }
@@ -523,11 +694,18 @@ export class OrdersService {
       db.prepare(`UPDATE drivers SET is_busy = 1 WHERE id = ?`).run(driver.id);
 
       db.prepare(
+        `UPDATE driver_dispatch
+         SET response_status = CASE WHEN driver_id = ? THEN 'accepted' ELSE 'closed' END
+         WHERE order_id = ?`,
+      ).run(driver.id, orderId);
+
+      db.prepare(
         `INSERT INTO order_status_history (id, order_id, from_status, to_status, changed_by, note)
          VALUES (?, ?, 'searching', 'accepted', ?, 'Haydovchi buyurtmani qabul qildi')`,
       ).run(uid('osh'), orderId, userId);
 
       db.exec('COMMIT;');
+      this.clearDispatchTimer(orderId);
     } catch (err) {
       try {
         db.exec('ROLLBACK;');
@@ -1257,6 +1435,80 @@ export class OrdersService {
     return this.database.db
       .prepare(`SELECT * FROM notification_settings WHERE id = 'default'`)
       .get();
+  }
+
+  ensureAnonymousGuestSession(deviceId: string) {
+    if (!deviceId || deviceId.trim().length < 6) {
+      throw new BadRequestException("Qurilma identifikatori noto‘g‘ri");
+    }
+    const deviceHash = createHash('sha256').update(deviceId.trim()).digest('hex');
+    const db = this.database.db;
+
+    let session = db
+      .prepare(`SELECT * FROM guest_sessions WHERE device_id_hash = ?`)
+      .get(deviceHash) as any;
+
+    if (!session) {
+      const shortHex = deviceHash.slice(0, 12);
+      const userId = uid('usr_g');
+      const custId = uid('cust_g');
+      const guestId = uid('gst');
+      const anonPhone = `guest_${shortHex}`;
+
+      db.prepare(
+        `INSERT INTO users (id, phone, first_name, last_name, password_hash)
+         VALUES (?, ?, 'Mehmon', 'Mijoz', ?)`,
+      ).run(userId, anonPhone, hashPassword(shortHex));
+
+      const custRole = db.prepare(`SELECT id FROM roles WHERE name = 'customer'`).get() as
+        | { id: number }
+        | undefined;
+      if (custRole) {
+        db.prepare(`INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)`).run(
+          userId,
+          custRole.id,
+        );
+      }
+
+      db.prepare(`INSERT INTO customers (id, user_id) VALUES (?, ?)`).run(custId, userId);
+      db.prepare(
+        `INSERT INTO guest_sessions (id, device_id_hash, user_id, customer_id) VALUES (?, ?, ?, ?)`,
+      ).run(guestId, deviceHash, userId, custId);
+
+      session = db.prepare(`SELECT * FROM guest_sessions WHERE id = ?`).get(guestId);
+    } else {
+      db.prepare(`UPDATE guest_sessions SET last_seen_at = datetime('now') WHERE id = ?`).run(
+        session.id,
+      );
+    }
+
+    const token = jwt.sign(
+      {
+        sub: session.user_id,
+        phone: `guest_${session.id}`,
+        activeRole: 'customer',
+        roles: ['customer'],
+      },
+      JWT_SECRET,
+      { expiresIn: '90d' },
+    );
+
+    const activeRow = db
+      .prepare(
+        `SELECT id FROM orders WHERE customer_id = ? AND status NOT IN ('completed', 'cancelled') ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(session.customer_id) as { id: string } | undefined;
+
+    const unpaidDebt = this.finance ? this.finance.getCustomerUnpaidDebtTotal(session.customer_id) : 0;
+
+    return {
+      guestId: session.id,
+      customerId: session.customer_id,
+      userId: session.user_id,
+      token,
+      activeOrder: activeRow ? this.getOrderDetails(activeRow.id) : null,
+      unpaidDebt,
+    };
   }
 
   ensureGuestCustomerByPhone(rawPhone: string, firstName?: string) {

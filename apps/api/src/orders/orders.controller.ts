@@ -67,6 +67,12 @@ export class OrdersController {
     return this.ordersService.acceptOrder(id, req.user.sub);
   }
 
+  @Roles('driver')
+  @Post(':id/reject')
+  rejectOrder(@Param('id') id: string, @Req() req: { user: JwtPayload }) {
+    return this.ordersService.rejectOrderOffer(id, req.user.sub);
+  }
+
   @Post(':id/status')
   transitionStatus(
     @Param('id') id: string,
