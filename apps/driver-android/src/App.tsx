@@ -23,6 +23,7 @@ export default function App() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -36,7 +37,6 @@ export default function App() {
   const [paidWaitInfo, setPaidWaitInfo] = useState({ seconds: 0, charge: 0 });
   const [error, setError] = useState<string | null>(null);
 
-  // Restore session via refreshToken on startup (never stores plaintext password)
   useEffect(() => {
     const rt = getRefreshToken();
     if (!rt) {
@@ -82,6 +82,7 @@ export default function App() {
 
   async function loadDriverState() {
     try {
+      setError(null);
       const [wal, avail, myOrds] = await Promise.all([
         apiFetch('/api/finance/wallet'),
         apiFetch('/api/orders/available'),
@@ -226,10 +227,10 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="h-screen w-screen bg-slate-900 text-amber-300 flex flex-col items-center justify-center gap-3">
+      <div className="h-screen w-screen bg-[#171717] text-[#FFC107] flex flex-col items-center justify-center gap-3">
         <MIcon name="directions_car" className="text-[48px]" />
-        <div className="text-lg font-medium">TAXI HAYDOVCHI</div>
-        <div className="text-xs text-slate-300">Sessiya tekshirilmoqda...</div>
+        <div className="text-[20px] font-semibold">TAXI HAYDOVCHI</div>
+        <div className="text-[13px] text-white/70">Sessiya tekshirilmoqda...</div>
       </div>
     );
   }
@@ -237,25 +238,25 @@ export default function App() {
   if (expiredState) {
     const c = expiredState.adminContact || {};
     return (
-      <div className="h-screen w-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-rose-200 rounded-xl p-6 space-y-4 text-center shadow-sm">
-          <MIcon name="lock_clock" className="text-[44px] text-rose-600 mx-auto" />
-          <div className="text-base font-medium text-slate-900">Kirish muddati yakunlangan</div>
-          <p className="text-xs text-slate-600 leading-relaxed">{expiredState.message}</p>
-          <div className="space-y-2 pt-2">
+      <div className="h-screen w-screen bg-[#F3F4F6] flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white rounded-[20px] p-6 space-y-4 text-center shadow-sm">
+          <MIcon name="lock_clock" className="text-[44px] text-[#DC3545] mx-auto" />
+          <div className="text-[18px] font-semibold text-[#171717]">Kirish muddati yakunlangan</div>
+          <p className="text-[13px] text-[#444444] leading-relaxed">{expiredState.message}</p>
+          <div className="space-y-2.5 pt-2">
             <a
               href={`tel:${c.support_phone || '+998901000001'}`}
-              className="w-full py-3 rounded-lg bg-amber-400 text-slate-900 font-medium text-xs flex items-center justify-center gap-2"
+              className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[14px] flex items-center justify-center gap-2"
             >
-              <MIcon name="call" className="text-[17px]" />
-              ADMIN BILAN BOG‘LANISH ({c.support_phone || '+998901000001'})
+              <MIcon name="call" className="text-[18px]" />
+              ADMIN BILAN BOG‘LANISH
             </a>
             {c.telegram_url && (
               <a
                 href={c.telegram_url}
                 target="_blank"
                 rel="noreferrer"
-                className="w-full py-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-700 font-medium text-xs block"
+                className="w-full py-3 rounded-[12px] bg-[#2878D0]/10 text-[#2878D0] font-medium text-[13px] block"
               >
                 Telegram orqali bog‘lanish
               </a>
@@ -263,7 +264,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setExpiredState(null)}
-              className="w-full py-2 rounded-lg bg-slate-100 text-slate-700 text-xs"
+              className="w-full py-2.5 rounded-[12px] bg-[#F3F4F6] text-[#444444] text-[13px]"
             >
               Qayta kirish
             </button>
@@ -275,48 +276,57 @@ export default function App() {
 
   if (!auth) {
     return (
-      <div className="h-screen w-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="h-screen w-screen bg-[#F3F4F6] flex items-center justify-center p-6">
         <form
           onSubmit={handleLogin}
-          className="max-w-sm w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4 shadow-sm"
+          className="max-w-sm w-full bg-white rounded-[20px] p-6 space-y-4 shadow-sm"
         >
           <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-lg bg-slate-900 text-amber-300 flex items-center justify-center">
-              <MIcon name="directions_car" className="text-[24px]" />
+            <div className="h-12 w-12 rounded-[12px] bg-[#171717] text-[#FFC107] flex items-center justify-center">
+              <MIcon name="directions_car" className="text-[26px]" />
             </div>
             <div>
-              <div className="text-base font-medium text-slate-900">Taxi Haydovchi</div>
-              <div className="text-xs text-slate-500">Admin bergan login-parol bilan kiring</div>
+              <div className="text-[18px] font-semibold text-[#171717]">Taxi Haydovchi</div>
+              <div className="text-[12px] text-[#444444]">Admin bergan login-parol bilan kiring</div>
             </div>
           </div>
 
           {loginErr && (
-            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+            <div className="p-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[13px]">
               {loginErr}
             </div>
           )}
 
-          <div className="space-y-2.5 text-xs">
+          <div className="space-y-3 text-[14px]">
             <input
               placeholder="Login (yoki telefon)"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200"
+              className="w-full px-3.5 py-3 rounded-[12px] bg-[#F3F4F6] outline-none"
               required
             />
-            <input
-              type="password"
-              placeholder="Parol"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200"
-              required
-            />
+            <div className="relative">
+              <input
+                type={showPass ? 'text' : 'password'}
+                placeholder="Parol"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-3.5 py-3 pr-11 rounded-[12px] bg-[#F3F4F6] outline-none"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass(!showPass)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#444444]"
+              >
+                <MIcon name={showPass ? 'visibility_off' : 'visibility'} className="text-[20px]" />
+              </button>
+            </div>
           </div>
 
           <button
             disabled={busy}
-            className="w-full py-3 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-medium text-sm"
+            className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px]"
           >
             {busy ? 'Kirilmoqda...' : 'Kirish'}
           </button>
@@ -326,21 +336,21 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-50 text-xs">
-      <header className="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+    <div className="h-screen w-screen flex flex-col bg-[#F3F4F6] text-[#171717]">
+      <header className="bg-white border-b border-black/5 px-4 py-3 flex items-center justify-between">
         <div>
-          <div className="font-medium text-sm text-slate-900">
+          <div className="font-semibold text-[16px] text-[#171717]">
             {auth.user?.first_name} {auth.user?.last_name}
           </div>
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[12px] text-[#444444]">
             Balans: {formatSum(walletData?.wallet?.balance || 0)}
           </div>
         </div>
         <button
           type="button"
           onClick={toggleOnline}
-          className={`px-3 py-1.5 rounded-lg font-medium ${
-            isOnline ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-700'
+          className={`px-4 py-2 rounded-[12px] text-[13px] font-semibold ${
+            isOnline ? 'bg-[#16A36A] text-white' : 'bg-[#F3F4F6] text-[#444444]'
           }`}
         >
           {isOnline ? 'Onlayn' : 'Oflayn'}
@@ -349,13 +359,16 @@ export default function App() {
 
       <main className="flex-1 overflow-y-auto p-4 space-y-3">
         {error && (
-          <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700">
-            {error}
+          <div className="p-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[13px] flex justify-between items-center">
+            <span>{error}</span>
+            <button type="button" onClick={loadDriverState} className="font-semibold underline">
+              Qayta urinish
+            </button>
           </div>
         )}
 
         {walletData && !walletData.can_accept_orders && (
-          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+          <div className="p-3.5 rounded-[16px] bg-[#DC3545]/10 text-[#DC3545] text-[13px] font-medium">
             Hisobingizda mablag‘ yetarli emas. Hisobingizni to‘ldirish uchun taxi park
             administratoriga murojaat qiling.
           </div>
@@ -364,22 +377,27 @@ export default function App() {
         {tab === 'home' && (
           <>
             {activeOrder ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-                <div className="font-medium text-sm text-slate-900">
-                  Faol buyurtma #{activeOrder.id} ({activeOrder.status})
+              <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[16px] text-[#171717]">
+                    Buyurtma #{activeOrder.id.slice(-6)}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-[8px] bg-[#FFC107]/20 text-[#171717] text-[12px] font-medium">
+                    {activeOrder.status}
+                  </span>
                 </div>
-                <div className="text-slate-600">
+                <div className="text-[14px] text-[#444444]">
                   {activeOrder.pickup_address} → {activeOrder.dropoff_address}
                 </div>
 
                 {['arrived', 'waiting'].includes(activeOrder.status) && (
-                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200">
+                  <div className="p-3 rounded-[12px] bg-[#F3F4F6]">
                     {waitCountdown > 0 ? (
-                      <span className="text-emerald-700 font-medium">
+                      <span className="text-[#16A36A] text-[14px] font-semibold">
                         Bepul kutish: {waitCountdown} soniya
                       </span>
                     ) : (
-                      <div className="flex justify-between text-rose-700 font-medium">
+                      <div className="flex justify-between text-[#DC3545] text-[14px] font-semibold">
                         <span>Pullik kutish ({paidWaitInfo.seconds} s)</span>
                         <span>{formatSum(paidWaitInfo.charge)}</span>
                       </div>
@@ -391,7 +409,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => transition('arrived')}
-                    className="w-full py-3 rounded-lg bg-blue-600 text-white font-medium"
+                    className="w-full py-3.5 rounded-[12px] bg-[#2878D0] text-white font-semibold text-[15px]"
                   >
                     Yetib keldim
                   </button>
@@ -400,7 +418,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => transition('in_progress')}
-                    className="w-full py-3 rounded-lg bg-emerald-600 text-white font-medium"
+                    className="w-full py-3.5 rounded-[12px] bg-[#16A36A] text-white font-semibold text-[15px]"
                   >
                     Safarni boshlash
                   </button>
@@ -409,7 +427,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => transition('completed')}
-                    className="w-full py-3 rounded-lg bg-rose-600 text-white font-medium"
+                    className="w-full py-3.5 rounded-[12px] bg-[#DC3545] text-white font-semibold text-[15px]"
                   >
                     Safarni yakunlash
                   </button>
@@ -418,69 +436,76 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveOrder(null)}
-                    className="w-full py-2.5 rounded-lg bg-amber-400 text-slate-900 font-medium"
+                    className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px]"
                   >
                     Yangi buyurtmalarga qaytish
                   </button>
                 )}
               </div>
             ) : (
-              <div className="space-y-2.5">
-                <div className="font-medium text-slate-600">
+              <div className="space-y-3">
+                <div className="text-[14px] font-medium text-[#444444]">
                   Yangi buyurtmalar ({availableOrders.length})
                 </div>
-                {availableOrders.map((o) => (
-                  <div
-                    key={o.id}
-                    className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5"
-                  >
-                    <div className="font-medium text-slate-900">
-                      {o.pickup_address} → {o.dropoff_address}
-                    </div>
-                    <div className="text-slate-500">
-                      {o.estimated_distance_km} km • {formatSum(o.estimated_price)}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => rejectOrder(o.id)}
-                        className="py-2.5 rounded-lg bg-slate-100 text-slate-700 font-medium"
-                      >
-                        Rad etish
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => acceptOrder(o.id)}
-                        className="py-2.5 rounded-lg bg-amber-400 text-slate-900 font-medium"
-                      >
-                        Qabul qilish
-                      </button>
-                    </div>
+                {availableOrders.length === 0 ? (
+                  <div className="bg-white rounded-[16px] p-8 text-center space-y-2">
+                    <MIcon name="local_taxi" className="text-[36px] text-[#444444]/40 mx-auto" />
+                    <div className="text-[14px] text-[#444444]">Hozircha buyurtmalar yo‘q</div>
                   </div>
-                ))}
+                ) : (
+                  availableOrders.map((o) => (
+                    <div
+                      key={o.id}
+                      className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs border-l-4 border-[#FFC107]"
+                    >
+                      <div className="font-semibold text-[15px] text-[#171717]">
+                        {o.pickup_address} → {o.dropoff_address}
+                      </div>
+                      <div className="text-[13px] text-[#444444]">
+                        {o.estimated_distance_km} km • {formatSum(o.estimated_price)}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => rejectOrder(o.id)}
+                          className="py-3 rounded-[12px] bg-[#F3F4F6] text-[#444444] font-medium text-[14px]"
+                        >
+                          Rad etish
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => acceptOrder(o.id)}
+                          className="py-3 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[14px]"
+                        >
+                          Qabul qilish
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             )}
           </>
         )}
 
         {tab === 'wallet' && walletData && (
-          <div className="space-y-2.5">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-              <div className="text-slate-500">Joriy balans</div>
-              <div className="text-lg font-medium text-slate-900">
+          <div className="space-y-3">
+            <div className="bg-white rounded-[16px] p-4 space-y-1.5 shadow-xs">
+              <div className="text-[12px] text-[#444444]">Joriy balans</div>
+              <div className="text-[24px] font-semibold text-[#171717]">
                 {formatSum(walletData.wallet?.balance || 0)}
               </div>
-              <div className="text-[11px] text-slate-500">
+              <div className="text-[12px] text-[#444444]">
                 Balans faqat administrator tomonidan to‘ldiriladi.
               </div>
             </div>
             {(walletData.transactions || []).map((tx: any) => (
               <div
                 key={tx.id}
-                className="bg-white border border-slate-200 rounded-lg p-3 flex justify-between"
+                className="bg-white rounded-[12px] p-3.5 flex justify-between items-center text-[13px]"
               >
-                <span>{tx.description}</span>
-                <span className={tx.amount >= 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                <span className="text-[#171717]">{tx.description}</span>
+                <span className={tx.amount >= 0 ? 'text-[#16A36A] font-medium' : 'text-[#DC3545] font-medium'}>
                   {formatSum(tx.amount)}
                 </span>
               </div>
@@ -489,13 +514,13 @@ export default function App() {
         )}
 
         {tab === 'profile' && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="font-medium text-sm text-slate-900">Haydovchi profili</div>
-            <div className="text-slate-600">Telefon: {auth.user?.phone}</div>
+          <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs text-[14px]">
+            <div className="font-semibold text-[16px] text-[#171717]">Haydovchi profili</div>
+            <div className="text-[#444444]">Telefon: {auth.user?.phone}</div>
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-medium"
+              className="w-full py-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] font-semibold"
             >
               Chiqish
             </button>
@@ -503,7 +528,7 @@ export default function App() {
         )}
       </main>
 
-      <nav className="bg-white border-t border-slate-200 grid grid-cols-3 text-[11px]">
+      <nav className="bg-white border-t border-black/5 grid grid-cols-3 text-[12px]">
         {[
           { id: 'home', label: 'Buyurtmalar', icon: 'local_taxi' },
           { id: 'wallet', label: 'Balans', icon: 'account_balance_wallet' },
@@ -514,10 +539,10 @@ export default function App() {
             type="button"
             onClick={() => setTab(item.id as any)}
             className={`py-2.5 flex flex-col items-center gap-0.5 ${
-              tab === item.id ? 'text-blue-600 font-medium' : 'text-slate-500'
+              tab === item.id ? 'text-[#171717] font-semibold' : 'text-[#444444]'
             }`}
           >
-            <MIcon name={item.icon} className="text-[20px]" />
+            <MIcon name={item.icon} className="text-[22px]" />
             <span>{item.label}</span>
           </button>
         ))}

@@ -475,7 +475,7 @@ export class OrdersService implements OnModuleDestroy {
 
     const candidates = db
       .prepare(
-        `SELECT d.id, d.user_id, dl.lat, dl.lng, dl.updated_at as loc_updated_at
+        `SELECT d.id, d.user_id, d.rating, dl.lat, dl.lng, dl.updated_at as loc_updated_at
          FROM drivers d
          JOIN users u ON u.id = d.user_id
          JOIN driver_locations dl ON dl.driver_id = d.id
@@ -489,11 +489,14 @@ export class OrdersService implements OnModuleDestroy {
       .all(orderId) as Array<{
       id: string;
       user_id: string;
+      rating: number;
       lat: number;
       lng: number;
       loc_updated_at: string;
     }>;
 
+    const freshnessMs = Math.max(30, Number(settings.gps_freshness_sec || 120)) * 1000;
+    const nowMs = Date.now();
     const eligible = candidates
       .filter((c) => !this.finance || this.finance.canDriverAcceptOrders(c.id).allowed)
       .map((c) => {
@@ -504,11 +507,13 @@ export class OrdersService implements OnModuleDestroy {
           order.pickup_lng,
         );
         const etaMin = Math.max(1, Math.round(roadKm * 2.5));
-        return { ...c, roadKm, etaMin };
+        const locMs = c.loc_updated_at ? Date.parse(c.loc_updated_at) : nowMs;
+        const isFresh = Number.isFinite(locMs) ? nowMs - locMs <= freshnessMs : true;
+        const ratingBonus = (Number(c.rating || 5) - 4) * 0.25;
+        const score = (settings.sort_by === 'eta' ? etaMin : roadKm) + (isFresh ? 0 : 15) - ratingBonus;
+        return { ...c, roadKm, etaMin, isFresh, score };
       })
-      .sort((a, b) =>
-        settings.sort_by === 'eta' ? a.etaMin - b.etaMin : a.roadKm - b.roadKm,
-      );
+      .sort((a, b) => a.score - b.score);
 
     if (eligible.length === 0) {
       // Fallback: if no un-dispatched drivers right now, broadcast to drivers room so newly online drivers see it

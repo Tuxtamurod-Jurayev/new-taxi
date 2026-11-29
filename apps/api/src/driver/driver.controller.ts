@@ -10,6 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard, JwtPayload, Roles, RolesGuard } from '../common/auth.guard';
+import { haversineKm } from '../common/geo';
 import { DatabaseService } from '../database/database.service';
 import { TaxiGateway } from '../realtime/taxi.gateway';
 
@@ -74,25 +75,46 @@ export class DriverController {
   @Post('location')
   updateLocation(
     @Req() req: { user: JwtPayload },
-    @Body() body: { lat: number; lng: number; heading?: number; accuracy?: number },
+    @Body() body: { lat: number; lng: number; heading?: number; accuracy?: number; speed?: number },
   ) {
     const driver = this.database.db
       .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
       .get(req.user.sub) as any;
     if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
 
+    const acc = Number(body.accuracy ?? 10);
+    if (acc > 100) {
+      return { ok: false, reason: 'low_accuracy' };
+    }
+
+    const prevLoc = this.database.db
+      .prepare(`SELECT lat, lng, updated_at FROM driver_locations WHERE driver_id = ?`)
+      .get(driver.id) as { lat: number; lng: number; updated_at: string } | undefined;
+
+    if (prevLoc && prevLoc.updated_at) {
+      const elapsedHr = Math.max(
+        1 / 3600,
+        (Date.now() - Date.parse(prevLoc.updated_at + 'Z')) / 3600000,
+      );
+      const jumpKm = haversineKm(prevLoc.lat, prevLoc.lng, body.lat, body.lng);
+      if (jumpKm > 1 && jumpKm / elapsedHr > 180) {
+        return { ok: false, reason: 'gps_spoof_or_jump' };
+      }
+    }
+
     this.database.db
       .prepare(
-        `INSERT INTO driver_locations (driver_id, lat, lng, heading, accuracy, updated_at)
-         VALUES (?, ?, ?, ?, ?, datetime('now'))
+        `INSERT INTO driver_locations (driver_id, lat, lng, heading, accuracy, speed, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
          ON CONFLICT(driver_id) DO UPDATE SET
            lat = excluded.lat,
            lng = excluded.lng,
            heading = excluded.heading,
            accuracy = excluded.accuracy,
+           speed = excluded.speed,
            updated_at = datetime('now')`,
       )
-      .run(driver.id, body.lat, body.lng, body.heading ?? 0, body.accuracy ?? 10);
+      .run(driver.id, body.lat, body.lng, body.heading ?? 0, acc, Number(body.speed ?? 0));
 
     const activeOrder = this.database.db
       .prepare(

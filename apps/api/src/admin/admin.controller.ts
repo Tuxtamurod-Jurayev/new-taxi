@@ -13,6 +13,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { AuthGuard, JwtPayload, Roles, RolesGuard } from '../common/auth.guard';
 import { DatabaseService, hashPassword, uid } from '../database/database.service';
 import { normalizePhone } from '../auth/auth.service';
@@ -816,5 +819,55 @@ export class AdminController {
       );
     this.logAction(req.user.sub, 'update_contact_settings', 'admin_contact_settings', 'default', body);
     return this.getContactSettings();
+  }
+
+  @Get('system/monitoring')
+  getSystemMonitoring() {
+    const db = this.database.db;
+    const onlineDrivers = (
+      db.prepare(`SELECT COUNT(*) as c FROM drivers WHERE is_online = 1`).get() as { c: number }
+    ).c;
+    const searchingOrders = (
+      db.prepare(`SELECT COUNT(*) as c FROM orders WHERE status = 'searching'`).get() as {
+        c: number;
+      }
+    ).c;
+    const inProgressTrips = (
+      db.prepare(`SELECT COUNT(*) as c FROM orders WHERE status = 'in_progress'`).get() as {
+        c: number;
+      }
+    ).c;
+    const notificationsSent = (
+      db.prepare(`SELECT COUNT(*) as c FROM notification_logs`).get() as { c: number }
+    ).c;
+    const integrity = (db.prepare(`PRAGMA integrity_check`).get() as any)?.integrity_check || 'ok';
+
+    return {
+      uptimeSeconds: Math.floor(process.uptime()),
+      memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
+      onlineDrivers,
+      searchingOrders,
+      inProgressTrips,
+      notificationsSent,
+      dbIntegrity: integrity,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('system/backup')
+  createDatabaseBackup(@Req() req: { user: JwtPayload }) {
+    const backupDir = join(process.cwd(), 'data', 'backups');
+    if (!existsSync(backupDir)) mkdirSync(backupDir, { recursive: true });
+    const filename = `yagona_backup_${Date.now()}.sqlite`;
+    const targetPath = join(backupDir, filename);
+
+    this.database.db.exec(`VACUUM INTO '${targetPath.replace(/'/g, "''")}'`);
+    const verifyDb = new DatabaseSync(targetPath);
+    const check = (verifyDb.prepare(`PRAGMA integrity_check`).get() as any)?.integrity_check;
+    verifyDb.close();
+
+    const sizeBytes = statSync(targetPath).size;
+    this.logAction(req.user.sub, 'create_db_backup', 'system', filename, { sizeBytes, check });
+    return { ok: true, filename, sizeBytes, integrity: check };
   }
 }

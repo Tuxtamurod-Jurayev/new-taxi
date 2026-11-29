@@ -11,6 +11,7 @@ import { AdminController } from '../src/admin/admin.controller';
 import { AuthController } from '../src/auth/auth.controller';
 import { CatalogController } from '../src/catalog/catalog.controller';
 import { CatalogService } from '../src/catalog/catalog.service';
+import { DriverController } from '../src/driver/driver.controller';
 import { calculateFare, computeIdleWaitCharge, computeWaitingCharge, evaluateGpsPoint, TariffSnapshot } from '../src/common/geo';
 
 function createMockGateway() {
@@ -757,5 +758,32 @@ describe('Yagona Taxi Core Business Logic', () => {
     ) as any;
     assert.equal(updated.customer_logo_url, 'https://yagonataxi.uz/assets/customer-logo.svg');
     assert.equal(updated.driver_logo_url, 'https://yagonataxi.uz/assets/driver-logo.svg');
+  });
+
+  it('Monitoring, GPS anti-spoof, and SQLite backup integrity check', () => {
+    const gateway = createMockGateway();
+    const drvController = new DriverController(dbService, gateway);
+    const adminController = new AdminController(dbService, ordersService);
+
+    // 1. Low accuracy (>100m) rejected
+    const lowAcc = drvController.updateLocation(
+      { user: { sub: 'usr_drv_1', phone: '+998901000003', activeRole: 'driver', roles: ['driver'] } },
+      { lat: 41.3112, lng: 69.2798, accuracy: 250 },
+    );
+    assert.equal(lowAcc.ok, false);
+    assert.equal(lowAcc.reason, 'low_accuracy');
+
+    // 2. Teleport (>180 km/h) rejected
+    const spoof = drvController.updateLocation(
+      { user: { sub: 'usr_drv_1', phone: '+998901000003', activeRole: 'driver', roles: ['driver'] } },
+      { lat: 42.5, lng: 70.5, accuracy: 8 },
+    );
+    assert.equal(spoof.ok, false);
+    assert.equal(spoof.reason, 'gps_spoof_or_jump');
+
+    // 3. System monitoring & DB integrity
+    const mon = adminController.getSystemMonitoring();
+    assert.equal(mon.dbIntegrity, 'ok');
+    assert.ok(mon.memoryMb > 0);
   });
 });

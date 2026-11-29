@@ -45,6 +45,9 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   const [settings, setSettings] = useState<any | null>(null);
   const [dispatchSettings, setDispatchSettings] = useState<any | null>(null);
   const [branding, setBranding] = useState<any | null>(null);
+  const [monitoring, setMonitoring] = useState<any | null>(null);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [reports, setReports] = useState<any | null>(null);
   const [logs, setLogs] = useState<any[]>([]);
   const [newDriver, setNewDriver] = useState({
@@ -74,7 +77,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   } | null>(null);
 
   async function loadAll() {
-    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg, brRes, colRes, accRes, brandRes] = await Promise.all([
+    const [dash, drv, cust, cmp, ord, tar, rep, lg, crgOrd, crgVeh, cfg, dsCfg, brRes, colRes, accRes, brandRes, monRes] = await Promise.all([
       apiFetch('/api/admin/dashboard'),
       apiFetch('/api/admin/drivers'),
       apiFetch('/api/admin/customers'),
@@ -91,6 +94,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
       apiFetch('/api/catalog/colors').catch(() => []),
       apiFetch('/api/admin/driver-accounts').catch(() => []),
       apiFetch('/api/catalog/branding').catch(() => null),
+      apiFetch('/api/admin/system/monitoring').catch(() => null),
     ]);
     setDashboard(dash);
     setDrivers(drv);
@@ -105,6 +109,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     setSettings(cfg);
     if (dsCfg) setDispatchSettings(dsCfg);
     if (brandRes) setBranding(brandRes);
+    if (monRes) setMonitoring(monRes);
     setCatalogBrands(brRes);
     setCatalogColors(colRes);
     setDriverAccounts(accRes);
@@ -222,39 +227,91 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
 
   const kpis = dashboard?.kpis;
 
+  const navItems = [
+    { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: MapIcon },
+    { id: 'finance', label: 'Moliya & Komissiya', icon: BarChart3 },
+    { id: 'drivers', label: 'Haydovchilar', icon: Users },
+    { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
+    { id: 'orders', label: 'Buyurtmalar', icon: FileText },
+    { id: 'tariffs', label: 'Tariflar', icon: Sliders },
+    { id: 'catalog', label: 'Avtomobillar', icon: MapIcon },
+    { id: 'cargo', label: 'Yuk xizmati', icon: BarChart3 },
+    { id: 'settings', label: 'Sozlamalar', icon: Sliders },
+    { id: 'reports', label: 'Hisobotlar & Audit', icon: BarChart3 },
+  ];
+
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-slate-50 text-slate-800 p-4 md:p-6 space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200/70 pb-3">
-        {[
-          { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: MapIcon },
-          { id: 'finance', label: 'Moliya & Komissiya', icon: BarChart3 },
-          { id: 'drivers', label: 'Haydovchilar', icon: Users },
-          { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
-          { id: 'orders', label: 'Buyurtmalar', icon: FileText },
-          { id: 'tariffs', label: 'Tariflar', icon: Sliders },
-          { id: 'catalog', label: 'Avtomobillar', icon: MapIcon },
-          { id: 'cargo', label: 'Yuk xizmati', icon: BarChart3 },
-          { id: 'settings', label: 'Sozlamalar', icon: Sliders },
-          { id: 'reports', label: 'Hisobotlar & Audit', icon: BarChart3 },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
+    <div className="min-h-[calc(100vh-64px)] bg-[#F3F4F6] text-[#171717] flex">
+      {/* Collapsible Sidebar */}
+      <aside
+        className={`bg-white border-r border-black/5 shrink-0 transition-all duration-200 flex flex-col justify-between ${
+          sidebarOpen ? 'w-56' : 'w-16'
+        }`}
+      >
+        <div className="p-2.5 space-y-1">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            className="w-full px-3 py-2 rounded-[10px] bg-[#F3F4F6] text-[#444444] text-xs font-medium flex items-center justify-between cursor-pointer mb-2"
+          >
+            {sidebarOpen && <span>Menyu</span>}
+            <span>{sidebarOpen ? '◀' : '▶'}</span>
+          </button>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id as any)}
+                title={item.label}
+                className={`w-full px-3 py-2.5 rounded-[12px] text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
+                  active
+                    ? 'bg-[#FFC107] text-[#171717]'
+                    : 'text-[#444444] hover:bg-[#F3F4F6]'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                {sidebarOpen && <span className="truncate">{item.label}</span>}
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <div className="flex-1 p-4 md:p-6 space-y-5 overflow-x-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-[16px] px-4 py-3 border border-black/5">
+          <div>
+            <div className="text-base font-semibold text-[#171717]">
+              {navItems.find((n) => n.id === tab)?.label}
+            </div>
+            {monitoring && (
+              <div className="text-[11px] text-[#444444]">
+                Server: {monitoring.uptimeSeconds}s • RAM: {monitoring.memoryMb} MB • DB:{' '}
+                <span className="text-[#16A36A] font-medium">{monitoring.dbIntegrity}</span> •
+                Bildirishnomalar: {monitoring.notificationsSent}
+              </div>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {backupMsg && (
+              <span className="text-xs text-[#16A36A] bg-[#16A36A]/10 px-3 py-1.5 rounded-[8px]">
+                {backupMsg}
+              </span>
+            )}
             <button
-              key={item.id}
-              onClick={() => setTab(item.id as any)}
-              className={`px-4 py-2 rounded-xl text-xs font-medium flex items-center gap-2 transition-all duration-200 cursor-pointer border ${
-                tab === item.id
-                  ? 'bg-amber-100 text-amber-900 border-amber-200 shadow-xs'
-                  : 'bg-white text-slate-600 border-slate-200/70 hover:bg-slate-100'
-              }`}
+              type="button"
+              onClick={async () => {
+                const res = await apiFetch('/api/admin/system/backup', { method: 'POST' });
+                setBackupMsg(`Zaxira: ${res.filename} (${res.integrity})`);
+              }}
+              className="px-3.5 py-2 rounded-[10px] bg-[#171717] text-[#FFC107] text-xs font-medium cursor-pointer"
             >
-              <Icon className="h-4 w-4" />
-              {item.label}
+              Zaxira nusxa (Backup)
             </button>
-          );
-        })}
-      </div>
+          </div>
+        </div>
 
       {tab === 'overview' && kpis && (
         <div className="space-y-6">
@@ -1135,6 +1192,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
