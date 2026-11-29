@@ -733,6 +733,18 @@ export class DatabaseService implements OnModuleInit {
         default_max_devices INTEGER NOT NULL DEFAULT 1
       );
 
+      CREATE TABLE IF NOT EXISTS admin_accounts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        must_change_password INTEGER NOT NULL DEFAULT 1,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        last_login_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
       CREATE INDEX IF NOT EXISTS idx_vehicle_models_brand ON vehicle_models(brand_id, is_archived, is_active);
       CREATE INDEX IF NOT EXISTS idx_driver_sessions_driver_status ON driver_sessions(driver_id, session_status);
       CREATE INDEX IF NOT EXISTS idx_driver_accounts_username ON driver_accounts(username);
@@ -1100,6 +1112,30 @@ export class DatabaseService implements OnModuleInit {
          VALUES ('default', '+998901000001', 'https://t.me/yagonataxi_admin', 'https://yagonataxi.uz/support', 0, 1)`,
       )
       .run();
+
+    const existingAdminAcc = this.db
+      .prepare(`SELECT COUNT(*) as cnt FROM admin_accounts`)
+      .get() as { cnt: number };
+    if (existingAdminAcc.cnt === 0) {
+      const adminUser = this.db
+        .prepare(
+          `SELECT u.id FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN roles r ON r.id = ur.role_id
+           WHERE r.name = 'admin' LIMIT 1`,
+        )
+        .get() as { id: string } | undefined;
+      if (adminUser) {
+        const initUser = process.env.ADMIN_INIT_USERNAME || 'Admin9797';
+        const initPass = process.env.ADMIN_INIT_PASSWORD || 'admin1997';
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO admin_accounts (id, user_id, username, password_hash, must_change_password)
+             VALUES ('adm_acc_1', ?, ?, ?, 1)`,
+          )
+          .run(adminUser.id, initUser, hashPassword(initPass));
+      }
+    }
 
     const existingApks = this.db
       .prepare(`SELECT COUNT(*) as cnt FROM apk_releases`)

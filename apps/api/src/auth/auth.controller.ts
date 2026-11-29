@@ -51,6 +51,20 @@ export class AuthController {
     return this.authService.getAdminContact();
   }
 
+  @Post('admin-login')
+  adminLogin(@Body() body: { username: string; password: string }) {
+    return this.authService.adminLogin(body);
+  }
+
+  @UseGuards(AuthGuard)
+  @Post('admin-change-password')
+  adminChangePassword(
+    @Req() req: { user: JwtPayload },
+    @Body() body: { currentPassword: string; newPassword: string },
+  ) {
+    return this.authService.adminChangePassword(req.user.sub, body);
+  }
+
   @UseGuards(AuthGuard)
   @Post('register-driver')
   registerDriver() {

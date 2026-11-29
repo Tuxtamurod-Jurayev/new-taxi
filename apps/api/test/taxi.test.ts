@@ -696,4 +696,48 @@ describe('Yagona Taxi Core Business Logic', () => {
     }) as any;
     assert.ok(relogin.token);
   });
+
+  it('Admin Auth: Admin9797 initial login, wrong password rate-limit lock, password change', () => {
+    const authService = new AuthService(dbService);
+    const authController = new AuthController(authService);
+
+    // 1. Seeded Admin9797 logs in with initial password & mustChangePassword = true
+    const initLogin = authController.adminLogin({
+      username: 'Admin9797',
+      password: process.env.ADMIN_INIT_PASSWORD || 'admin1997',
+    }) as any;
+    assert.ok(initLogin.token);
+    assert.equal(initLogin.mustChangePassword, true);
+
+    // 2. Admin changes password -> mustChangePassword becomes false
+    const changed = authController.adminChangePassword(
+      { user: { sub: initLogin.user.id, phone: initLogin.user.phone, activeRole: 'admin', roles: ['admin'] } },
+      {
+        currentPassword: process.env.ADMIN_INIT_PASSWORD || 'admin1997',
+        newPassword: 'NewSecureAdmin#2026',
+      },
+    );
+    assert.equal(changed.ok, true);
+    assert.equal(changed.mustChangePassword, false);
+
+    // 3. Old password fails, new password succeeds
+    assert.throws(
+      () => authController.adminLogin({ username: 'Admin9797', password: 'WrongPassword' }),
+      /noto‘g‘ri/,
+    );
+    const okLogin = authController.adminLogin({
+      username: 'Admin9797',
+      password: 'NewSecureAdmin#2026',
+    }) as any;
+    assert.equal(okLogin.mustChangePassword, false);
+
+    // 4. 5 consecutive failed logins trigger temporary lockout
+    for (let i = 0; i < 5; i++) {
+      assert.throws(() => authController.adminLogin({ username: 'Admin9797', password: 'bad' }));
+    }
+    assert.throws(
+      () => authController.adminLogin({ username: 'Admin9797', password: 'NewSecureAdmin#2026' }),
+      /vaqtincha bloklandi/,
+    );
+  });
 });

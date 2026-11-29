@@ -1,0 +1,11 @@
+YAGONA-TAXI-RELEASE VERSIONS
+=============================
+1. Yagona Taxi (Mijoz ilovasi)
+   File: Yagona-Taxi.apk
+   Package ID: uz.yagonataxi.customer
+   Version: 1.0 (versionCode 1)
+
+2. Taxi Haydovchi (Haydovchi ilovasi)
+   File: Taxi-Haydovchi.apk
+   Package ID: uz.yagonataxi.driver
+   Version: 1.0 (versionCode 1)

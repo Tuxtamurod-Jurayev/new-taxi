@@ -502,13 +502,96 @@ export class AuthService {
         )
         .run(driver.id, refreshHash);
     } else {
-      this.database.db
-        .prepare(
-          `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now')
-           WHERE driver_id = ? AND session_status = 'active'`,
-        )
-        .run(driver.id);
+    this.database.db
+      .prepare(
+        `UPDATE driver_sessions SET session_status = 'revoked', revoked_at = datetime('now')
+         WHERE driver_id = ? AND session_status = 'active'`,
+      )
+      .run(driver.id);
     }
     return { ok: true };
+  }
+
+  adminLogin(body: { username: string; password: string }) {
+    const username = (body.username || '').trim();
+    if (!username || !body.password) {
+      throw new BadRequestException('Login va parol kiritilishi shart');
+    }
+
+    const db = this.database.db;
+    const acc = db
+      .prepare(`SELECT * FROM admin_accounts WHERE username = ?`)
+      .get(username) as any;
+
+    if (!acc) {
+      throw new UnauthorizedException('Login yoki parol noto‘g‘ri');
+    }
+
+    if (acc.locked_until && Date.parse(acc.locked_until) > Date.now()) {
+      throw new ForbiddenException(
+        'Ko‘p noto‘g‘ri urinishlar tufayli kirish vaqtincha bloklandi. Birozdan keyin urinib ko‘ring.',
+      );
+    }
+
+    if (!verifyPassword(body.password, acc.password_hash)) {
+      const nextFails = Number(acc.failed_attempts || 0) + 1;
+      const lockUntil =
+        nextFails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
+      db.prepare(
+        `UPDATE admin_accounts SET failed_attempts = ?, locked_until = ? WHERE id = ?`,
+      ).run(nextFails, lockUntil, acc.id);
+      throw new UnauthorizedException('Login yoki parol noto‘g‘ri');
+    }
+
+    const user = db.prepare(`SELECT * FROM users WHERE id = ?`).get(acc.user_id) as any;
+    if (!user || user.is_blocked) {
+      throw new ForbiddenException('Administrator akkaunti bloklangan');
+    }
+
+    db.prepare(
+      `UPDATE admin_accounts SET failed_attempts = 0, locked_until = NULL, last_login_at = datetime('now') WHERE id = ?`,
+    ).run(acc.id);
+
+    db.prepare(
+      `INSERT INTO admin_logs (id, admin_id, action, target_type, target_id, details)
+       VALUES (?, ?, 'admin_login', 'admin_account', ?, ?)`,
+    ).run(uid('alog'), user.id, acc.id, JSON.stringify({ username }));
+
+    const roles = this.getUserRoles(user.id);
+    const token = this.signToken(user, roles, 'admin');
+    const profile = this.buildProfile(user.id, 'admin');
+    return {
+      token,
+      mustChangePassword: Boolean(acc.must_change_password),
+      ...profile,
+    };
+  }
+
+  adminChangePassword(
+    userId: string,
+    body: { currentPassword: string; newPassword: string },
+  ) {
+    if (!body.currentPassword || !body.newPassword || body.newPassword.length < 6) {
+      throw new BadRequestException('Yangi parol kamida 6 ta belgidan iborat bo‘lishi kerak');
+    }
+
+    const db = this.database.db;
+    const acc = db
+      .prepare(`SELECT * FROM admin_accounts WHERE user_id = ?`)
+      .get(userId) as any;
+    if (!acc || !verifyPassword(body.currentPassword, acc.password_hash)) {
+      throw new UnauthorizedException('Joriy parol noto‘g‘ri');
+    }
+
+    db.prepare(
+      `UPDATE admin_accounts SET password_hash = ?, must_change_password = 0 WHERE id = ?`,
+    ).run(hashPassword(body.newPassword), acc.id);
+
+    db.prepare(
+      `INSERT INTO admin_logs (id, admin_id, action, target_type, target_id, details)
+       VALUES (?, ?, 'admin_change_password', 'admin_account', ?, NULL)`,
+    ).run(uid('alog'), userId, acc.id);
+
+    return { ok: true, mustChangePassword: false };
   }
 }
