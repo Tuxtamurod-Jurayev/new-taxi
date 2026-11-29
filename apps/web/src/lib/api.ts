@@ -53,7 +53,11 @@ export async function apiFetch<T = any>(
   if (ct.includes('application/json')) {
     return res.json();
   }
-  return (await res.text()) as unknown as T;
+  const text = await res.text();
+  if (path.startsWith('/api') && ct.includes('text/html')) {
+    throw new Error('Backend API serverga ulanib bo‘lmadi. Server ishlayotganini yoki VITE_API_URL sozlamasini tekshiring.');
+  }
+  return text as unknown as T;
 }
 
 export function createSocket(token: string): Socket {

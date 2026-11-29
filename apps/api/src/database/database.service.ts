@@ -47,6 +47,7 @@ export class DatabaseService implements OnModuleInit {
     this.createSchema();
     this.migrateExistingTables();
     this.seedInitialData();
+    this.seedVehicleCatalogAndApk();
   }
 
   private migrateExistingTables() {
@@ -995,7 +996,6 @@ export class DatabaseService implements OnModuleInit {
 
     // Suppress unused import lint if any
     void createHash;
-    this.seedVehicleCatalogAndApk();
   }
 
   private seedVehicleCatalogAndApk() {
