@@ -1,6 +1,6 @@
 YAGONA TAXI — PRODUCTION RELEASE BUILD REPORT
 ==============================================
-Build Date: 2026-11-29
+Build Date: 2026-11-30
 OS: Windows 10 Pro (AMD64)
 JDK: OpenJDK 21.0.9 (C:\Program Files\Android\Android Studio\jbr)
 Android SDK: android-35, android-36.1 (build-tools 36.1.0, platform-tools 36.0.2)
@@ -9,14 +9,16 @@ Gradle: Gradle Wrapper (apps/customer-android/android/gradlew, apps/driver-andro
 1. Yagona-Taxi.apk (Mijoz)
 - Package ID: uz.yagonataxi.customer
 - Version: 1.0 (versionCode 1)
-- Size: 3,870,226 bytes
+- Size: 5,566,292 bytes
 - Build Type: Signed Release (assembleRelease)
+- Visuals: Adaptive Icon (108dp/66dp safe zone), Monochrome, Native Splash (#0B0B0B), BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize
 
 2. Taxi-Haydovchi.apk (Haydovchi)
 - Package ID: uz.yagonataxi.driver
 - Version: 1.0 (versionCode 1)
-- Size: 3,822,420 bytes
+- Size: 5,518,643 bytes
 - Build Type: Signed Release (assembleRelease)
+- Visuals: Adaptive Icon (108dp/66dp safe zone), Monochrome, Native Splash (#0B0B0B), BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize
 
 3. Automated Tests & Web Build
 - API TypeScript Build (tsc -p tsconfig.json): PASSED

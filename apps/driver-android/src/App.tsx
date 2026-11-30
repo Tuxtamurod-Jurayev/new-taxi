@@ -8,6 +8,7 @@ import {
   getRefreshToken,
   setSessionTokens,
 } from './lib/api';
+import { BrandIntroScreen } from './components/BrandIntroScreen';
 
 function MIcon({ name, className = '' }: { name: string; className?: string }) {
   return <span className={`material-symbols-rounded ${className}`}>{name}</span>;
@@ -227,18 +228,18 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="h-screen w-screen bg-[#171717] text-[#FFC107] flex flex-col items-center justify-center gap-3">
-        <MIcon name="directions_car" className="text-[48px]" />
-        <div className="text-[20px] font-semibold">TAXI HAYDOVCHI</div>
-        <div className="text-[13px] text-white/70">Sessiya tekshirilmoqda...</div>
-      </div>
+      <BrandIntroScreen
+        appName="TAXI HAYDOVCHI"
+        appReady={!booting}
+        onFinish={() => setBooting(false)}
+      />
     );
   }
 
   if (expiredState) {
     const c = expiredState.adminContact || {};
     return (
-      <div className="h-screen w-screen bg-[#F3F4F6] flex items-center justify-center p-6">
+      <div className="h-[100dvh] w-screen bg-[#F3F4F6] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-[20px] p-6 space-y-4 text-center shadow-sm">
           <MIcon name="lock_clock" className="text-[44px] text-[#DC3545] mx-auto" />
           <div className="text-[18px] font-semibold text-[#171717]">Kirish muddati yakunlangan</div>
@@ -276,15 +277,13 @@ export default function App() {
 
   if (!auth) {
     return (
-      <div className="h-screen w-screen bg-[#F3F4F6] flex items-center justify-center p-6">
+      <div className="h-[100dvh] w-screen bg-[#F3F4F6] flex items-center justify-center p-6 overflow-y-auto">
         <form
           onSubmit={handleLogin}
           className="max-w-sm w-full bg-white rounded-[20px] p-6 space-y-4 shadow-sm"
         >
           <div className="flex items-center gap-3">
-            <div className="h-12 w-12 rounded-[12px] bg-[#171717] text-[#FFC107] flex items-center justify-center">
-              <MIcon name="directions_car" className="text-[26px]" />
-            </div>
+            <img src="/yagona-logo.png" alt="Taxi Haydovchi" className="h-12 w-12 rounded-[12px] object-cover" />
             <div>
               <div className="text-[18px] font-semibold text-[#171717]">Taxi Haydovchi</div>
               <div className="text-[12px] text-[#444444]">Admin bergan login-parol bilan kiring</div>
@@ -336,7 +335,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#F3F4F6] text-[#171717]">
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#F3F4F6] text-[#171717]">
       <header className="bg-white border-b border-black/5 px-4 py-3 flex items-center justify-between">
         <div>
           <div className="font-semibold text-[16px] text-[#171717]">

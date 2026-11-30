@@ -8,6 +8,7 @@ import {
   setGuestToken,
 } from './lib/api';
 import { MapDriver, TaxiMap } from './components/TaxiMap';
+import { BrandIntroScreen } from './components/BrandIntroScreen';
 
 function MIcon({ name, className = '' }: { name: string; className?: string }) {
   return <span className={`material-symbols-rounded ${className}`}>{name}</span>;
@@ -334,25 +335,18 @@ export default function App() {
 
   if (!splashReady) {
     return (
-      <div className="h-screen w-screen bg-[#FFC107] flex flex-col items-center justify-center p-6">
-        <div className="animate-yagona-zoom flex flex-col items-center gap-4">
-          <div className="h-20 w-20 rounded-[20px] bg-[#171717] text-[#FFC107] flex items-center justify-center shadow-lg">
-            <MIcon name="local_taxi" className="text-[44px]" />
-          </div>
-          <div className="text-[26px] font-semibold text-[#171717] tracking-tight">YAGONA TAXI</div>
-          <div className="flex items-center gap-2 text-[13px] text-[#171717]/80">
-            <span className="h-4 w-4 rounded-full border-2 border-[#171717] border-t-transparent animate-spin" />
-            <span>Yuklanmoqda...</span>
-          </div>
-        </div>
-      </div>
+      <BrandIntroScreen
+        appName="YAGONA TAXI"
+        appReady={dataReady}
+        onFinish={() => setSplashReady(true)}
+      />
     );
   }
 
   const activeTariffObj = tariffs.find((t) => t.id === selectedTariff);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#F3F4F6] text-[#171717] relative overflow-hidden">
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#F3F4F6] text-[#171717] relative overflow-hidden">
       {!online && (
         <div className="bg-[#DC3545] text-white text-[12px] text-center py-2 px-3 z-50">
           Internet aloqasi mavjud emas. Tarmoqni tekshiring.
@@ -433,9 +427,7 @@ export default function App() {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-[8px] bg-[#171717] text-[#FFC107] flex items-center justify-center">
-                    <MIcon name="local_taxi" className="text-[20px]" />
-                  </div>
+                  <img src="/yagona-logo.png" alt="Yagona Taxi" className="h-9 w-9 rounded-[8px] object-cover" />
                   <span className="text-[16px] font-semibold text-[#171717]">YAGONA TAXI</span>
                 </div>
                 <button
