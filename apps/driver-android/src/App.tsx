@@ -374,6 +374,9 @@ export default function App() {
               placeholder="Login (yoki telefon)"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               className="w-full px-3.5 py-3 rounded-[12px] bg-[#F3F4F6] outline-none"
               required
             />

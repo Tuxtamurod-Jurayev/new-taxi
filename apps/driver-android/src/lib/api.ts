@@ -9,7 +9,7 @@ export function getApiBase(): string {
   return (
     localStorage.getItem(API_OVERRIDE_KEY) ||
     (import.meta as any).env?.VITE_API_BASE ||
-    'http://10.0.2.2:3001'
+    'https://yagona-taxi-api.onrender.com'
   );
 }
 

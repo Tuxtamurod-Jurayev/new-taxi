@@ -189,7 +189,16 @@ export class AdminController {
 
     const creds = this.generateDriverCredentials();
     const username = (body.username || creds.username).trim();
-    const rawPassword = body.password || creds.password;
+    const rawPassword = (body.password || creds.password).trim();
+    if (!username || !rawPassword) {
+      throw new BadRequestException('Haydovchi login va paroli bo‘sh bo‘lmasligi kerak');
+    }
+    const existingUsername = this.database.db
+      .prepare(`SELECT id FROM driver_accounts WHERE LOWER(username) = LOWER(?)`)
+      .get(username) as { id: string } | undefined;
+    if (existingUsername) {
+      throw new BadRequestException(`"${username}" logini allaqachon band. Boshqa login kiriting.`);
+    }
     const passwordHash = hashPassword(rawPassword);
 
     let brandName = body.brand || 'Chevrolet';

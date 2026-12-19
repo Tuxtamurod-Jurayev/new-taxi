@@ -331,7 +331,7 @@ export class AuthService {
     const contact = this.getAdminContact() as any;
 
     let account = db
-      .prepare(`SELECT * FROM driver_accounts WHERE username = ?`)
+      .prepare(`SELECT * FROM driver_accounts WHERE LOWER(username) = LOWER(?)`)
       .get(rawUser) as any;
 
     if (!account) {
@@ -346,7 +346,12 @@ export class AuthService {
         .get(normalized) as any;
     }
 
-    if (!account || !verifyPassword(body.password, account.password_hash)) {
+    const passOk =
+      account &&
+      (verifyPassword(body.password, account.password_hash) ||
+        verifyPassword(body.password.trim(), account.password_hash));
+
+    if (!account || !passOk) {
       throw new UnauthorizedException('Login yoki parol noto‘g‘ri');
     }
 

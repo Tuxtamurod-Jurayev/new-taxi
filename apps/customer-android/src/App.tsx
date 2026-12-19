@@ -188,6 +188,12 @@ export default function App() {
   useEffect(() => {
     if (!socket) return;
     const onOrderUpdated = (ord: any) => {
+      if (!ord || ord.status === 'cancelled') {
+        setActiveOrder(null);
+        setLiveDriverPos(null);
+        setLiveMeter(null);
+        return;
+      }
       setActiveOrder(ord);
       if (ord.driver_lat && ord.driver_lng) {
         setLiveDriverPos({ lat: ord.driver_lat, lng: ord.driver_lng });
@@ -218,6 +224,12 @@ export default function App() {
     const timer = setInterval(() => {
       apiFetch(`/api/orders/${activeOrder.id}`)
         .then((ord) => {
+          if (!ord || ord.status === 'cancelled') {
+            setActiveOrder(null);
+            setLiveDriverPos(null);
+            setLiveMeter(null);
+            return;
+          }
           setActiveOrder(ord);
           if (ord.driver_lat && ord.driver_lng) {
             setLiveDriverPos({ lat: ord.driver_lat, lng: ord.driver_lng });
@@ -328,17 +340,23 @@ export default function App() {
   async function handleCancelOrder() {
     if (!activeOrder) return;
     setBusy(true);
+    setError(null);
     try {
       await apiFetch(`/api/orders/${activeOrder.id}/status`, {
         method: 'POST',
         body: JSON.stringify({ status: 'cancelled' }),
       });
-      setActiveOrder(null);
-      initGuestSession();
     } catch (e: any) {
-      setError(e.message);
+      // If already cancelled or network-recovered, still return to main screen
+      if (!/allaqachon|topilmadi/i.test(String(e?.message || ''))) {
+        setError(e.message);
+      }
     } finally {
+      setActiveOrder(null);
+      setLiveDriverPos(null);
+      setLiveMeter(null);
       setBusy(false);
+      initGuestSession();
     }
   }
 
@@ -727,6 +745,7 @@ export default function App() {
             <div className="grid grid-cols-2 gap-2.5">
               {tariffs.map((tar) => {
                 const selected = selectedTariff === tar.id;
+                const isComfort = tar.id === 'tar_comfort' || /komfort/i.test(String(tar.name || ''));
                 return (
                   <button
                     key={tar.id}
@@ -740,28 +759,28 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[14px] font-medium text-[#171717]">{tar.name}</span>
-                      <MIcon name="directions_car" className="text-[18px] text-[#171717]" />
+                      <span
+                        className={`h-7 w-7 rounded-full flex items-center justify-center ${
+                          isComfort
+                            ? 'bg-[#171717] text-[#FFC107]'
+                            : 'bg-white text-[#171717] border border-black/10'
+                        }`}
+                      >
+                        <MIcon
+                          name={isComfort ? 'local_taxi' : 'directions_car'}
+                          className="text-[17px]"
+                        />
+                      </span>
                     </div>
-                    <div className="text-[16px] font-semibold text-[#171717] mt-1">
+                    <div className="text-[16px] font-semibold text-[#171717] mt-1.5">
                       {formatSum(
                         !openTrip && estimate && selected ? estimate.estimatedPrice : tar.base_fare,
                       )}
-                    </div>
-                    <div className="text-[11px] text-[#444444]">
-                      Kutish: {formatSum(tar.wait_rate_per_min)}/daq
                     </div>
                   </button>
                 );
               })}
             </div>
-
-            {activeTariffObj && (
-              <div className="text-[12px] text-[#444444] flex justify-between px-1">
-                <span>Boshlang‘ich: {formatSum(activeTariffObj.base_fare)}</span>
-                <span>1 km: {formatSum(activeTariffObj.per_km_rate)}</span>
-                <span>Bepul: 60 s</span>
-              </div>
-            )}
 
             {unpaidDebt > 0 && (
               <div className="p-3 rounded-[16px] bg-[#DC3545]/10 space-y-2 text-[13px]">

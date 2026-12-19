@@ -88,7 +88,12 @@ export function TaxiMap({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    const map = L.map(containerRef.current, { center, zoom: 14, zoomControl: true });
+    const map = L.map(containerRef.current, {
+      center,
+      zoom: 14,
+      zoomControl: false,
+      touchZoom: true,
+    });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
