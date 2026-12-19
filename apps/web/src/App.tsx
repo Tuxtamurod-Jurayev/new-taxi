@@ -65,9 +65,8 @@ export function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-slate-800 font-medium gap-2">
-        <span className="h-3 w-3 rounded-full bg-amber-400 animate-ping" />
-        Yagona Taxi yuklanmoqda...
+      <div className="min-h-screen bg-[#F3F4F6] flex flex-col items-center justify-center text-[#171717] font-medium gap-3">
+        <YagonaLogo size="md" subtitle="Yuklanmoqda..." />
       </div>
     );
   }
@@ -79,8 +78,8 @@ export function App() {
   const activeRole: UserRole = auth.activeRole;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col">
-      <header className="h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/70 px-4 flex items-center justify-between shrink-0 shadow-xs">
+    <div className="min-h-screen bg-[#F3F4F6] text-[#171717] flex flex-col">
+      <header className="h-16 bg-white/95 backdrop-blur-md border-b border-black/5 px-4 md:px-6 flex items-center justify-between shrink-0 sticky top-0 z-30">
         <YagonaLogo
           size="sm"
           subtitle={`${auth.user.first_name} ${auth.user.last_name} • ${activeRole.toUpperCase()}`}
@@ -142,7 +141,7 @@ export function App() {
       <main className="flex-1">
         <Suspense
           fallback={
-            <div className="h-[calc(100vh-64px)] flex items-center justify-center text-sm font-semibold text-slate-500">
+            <div className="h-[calc(100vh-64px)] flex items-center justify-center text-sm font-medium text-[#444444]">
               Yuklanmoqda...
             </div>
           }

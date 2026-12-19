@@ -11,7 +11,7 @@ export function YagonaLogo({ size = 'sm', subtitle }: YagonaLogoProps) {
       <img
         src="/yagona-logo.png"
         alt="Yagona Taxi"
-        className={`${boxSize} object-cover shrink-0 shadow-xs`}
+        className={`${boxSize} object-cover shrink-0 bg-[#171717] border border-[#FFC107]/40 shadow-xs`}
       />
       <div>
         <div className="flex items-center gap-1.5 leading-none">

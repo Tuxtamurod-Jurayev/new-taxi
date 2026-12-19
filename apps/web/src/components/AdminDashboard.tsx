@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import {
-  BarChart3,
+  Car,
   Check,
+  ClipboardList,
   Download,
   FileText,
-  Map as MapIcon,
+  LayoutDashboard,
+  Package,
+  Settings as SettingsIcon,
   ShieldAlert,
   Sliders,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { Socket } from 'socket.io-client';
@@ -229,33 +233,55 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   const kpis = dashboard?.kpis;
 
   const navItems = [
-    { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: MapIcon },
-    { id: 'finance', label: 'Moliya & Komissiya', icon: BarChart3 },
+    { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: LayoutDashboard },
+    { id: 'finance', label: 'Moliya & Komissiya', icon: Wallet },
     { id: 'drivers', label: 'Haydovchilar', icon: Users },
     { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
     { id: 'orders', label: 'Buyurtmalar', icon: FileText },
     { id: 'tariffs', label: 'Tariflar', icon: Sliders },
-    { id: 'catalog', label: 'Avtomobillar', icon: MapIcon },
-    { id: 'cargo', label: 'Yuk xizmati', icon: BarChart3 },
-    { id: 'settings', label: 'Sozlamalar', icon: Sliders },
-    { id: 'reports', label: 'Hisobotlar & Audit', icon: BarChart3 },
+    { id: 'catalog', label: 'Avtomobillar', icon: Car },
+    { id: 'cargo', label: 'Yuk xizmati', icon: Package },
+    { id: 'settings', label: 'Sozlamalar', icon: SettingsIcon },
+    { id: 'reports', label: 'Hisobotlar & Audit', icon: ClipboardList },
   ];
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-[#F3F4F6] text-[#171717] flex">
-      {/* Collapsible Sidebar */}
+    <div className="min-h-[calc(100vh-64px)] bg-[#F3F4F6] text-[#171717] flex flex-col md:flex-row">
+      {/* Mobile Top Tabs */}
+      <div className="md:hidden bg-white border-b border-black/5 px-3 py-2 flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id as any)}
+              className={`px-3 py-2 rounded-[10px] text-xs font-medium flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
+                active
+                  ? 'bg-[#FFC107] text-[#171717]'
+                  : 'bg-[#F3F4F6] text-[#444444] hover:text-[#171717]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Collapsible Sidebar (Desktop) */}
       <aside
-        className={`bg-white border-r border-black/5 shrink-0 transition-all duration-200 flex flex-col justify-between ${
-          sidebarOpen ? 'w-56' : 'w-16'
+        className={`hidden md:flex bg-white border-r border-black/5 shrink-0 transition-all duration-200 flex-col justify-between ${
+          sidebarOpen ? 'w-60' : 'w-[68px]'
         }`}
       >
-        <div className="p-2.5 space-y-1">
+        <div className="p-3 space-y-1">
           <button
             type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="w-full px-3 py-2 rounded-[10px] bg-[#F3F4F6] text-[#444444] text-xs font-medium flex items-center justify-between cursor-pointer mb-2"
+            className="w-full px-3 py-2 rounded-[10px] bg-[#F3F4F6] hover:bg-slate-200/70 text-[#444444] text-xs font-medium flex items-center justify-between cursor-pointer mb-2 transition"
           >
-            {sidebarOpen && <span>Menyu</span>}
+            {sidebarOpen && <span>Boshqaruv menyusi</span>}
             <span>{sidebarOpen ? '◀' : '▶'}</span>
           </button>
           {navItems.map((item) => {
@@ -266,10 +292,10 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 key={item.id}
                 onClick={() => setTab(item.id as any)}
                 title={item.label}
-                className={`w-full px-3 py-2.5 rounded-[12px] text-xs font-medium flex items-center gap-2.5 transition cursor-pointer ${
+                className={`w-full px-3 py-2.5 rounded-[12px] text-[13px] font-medium flex items-center gap-2.5 transition cursor-pointer ${
                   active
-                    ? 'bg-[#FFC107] text-[#171717]'
-                    : 'text-[#444444] hover:bg-[#F3F4F6]'
+                    ? 'bg-[#FFC107] text-[#171717] shadow-xs'
+                    : 'text-[#444444] hover:bg-[#F3F4F6] hover:text-[#171717]'
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -328,15 +354,15 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
             ].map((c) => (
               <div
                 key={c.label}
-                className="p-4 rounded-2xl bg-white border border-slate-200/70 shadow-xs"
+                className="p-4 rounded-[16px] bg-white border border-black/5 shadow-xs"
               >
-                <div className="text-xs text-slate-500">{c.label}</div>
-                <div className="text-lg font-medium text-slate-900 mt-1">{c.val}</div>
+                <div className="text-xs text-[#444444]">{c.label}</div>
+                <div className="text-lg font-medium text-[#171717] mt-1 tabular-nums">{c.val}</div>
               </div>
             ))}
           </div>
 
-          <div className="h-[440px] rounded-3xl overflow-hidden border border-slate-200/70 shadow-xs">
+          <div className="h-[460px] rounded-[20px] overflow-hidden border border-black/5 shadow-xs bg-white">
             <TaxiMap nearbyDrivers={dashboard.liveDrivers || []} />
           </div>
         </div>

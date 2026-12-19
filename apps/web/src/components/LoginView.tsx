@@ -74,17 +74,17 @@ export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-6">
+    <div className="min-h-screen bg-[#F3F4F6] flex flex-col justify-between p-6">
       <header className="max-w-md w-full mx-auto flex items-center justify-between">
         <YagonaLogo size="md" subtitle="Administrator Boshqaruv Paneli" />
-        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-1">
+        <div className="flex items-center gap-1 bg-white border border-black/5 rounded-[10px] p-1 shadow-xs">
           {(['uz', 'ru'] as Lang[]).map((l) => (
             <button
               key={l}
               type="button"
               onClick={() => setLang(l)}
-              className={`px-2.5 py-1 rounded text-xs font-medium uppercase cursor-pointer ${
-                lang === l ? 'bg-amber-400 text-slate-900' : 'text-slate-500'
+              className={`px-2.5 py-1 rounded-[8px] text-xs font-medium uppercase cursor-pointer transition ${
+                lang === l ? 'bg-[#FFC107] text-[#171717]' : 'text-[#444444] hover:text-[#171717]'
               }`}
             >
               {l}
@@ -93,7 +93,7 @@ export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
         </div>
       </header>
 
-      <main className="max-w-md w-full mx-auto my-auto bg-white border border-slate-200/80 rounded-xl p-6 shadow-xs space-y-4">
+      <main className="max-w-md w-full mx-auto my-auto bg-white border border-black/5 rounded-[20px] p-7 shadow-sm space-y-5">
         {!pendingAuth ? (
           <>
             <div>
@@ -121,7 +121,7 @@ export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Loginni kiriting"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none text-sm text-slate-900"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-[12px] bg-[#F3F4F6] border border-black/10 focus:border-[#FFC107] focus:ring-2 focus:ring-[#FFC107]/25 focus:bg-white outline-none text-sm text-[#171717] transition"
                     autoComplete="username"
                     required
                   />
@@ -140,7 +140,7 @@ export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Parolni kiriting"
-                    className="w-full pl-9 pr-10 py-2.5 rounded-lg bg-slate-50 border border-slate-200 focus:border-blue-500 focus:bg-white outline-none text-sm text-slate-900"
+                    className="w-full pl-9 pr-10 py-2.5 rounded-[12px] bg-[#F3F4F6] border border-black/10 focus:border-[#FFC107] focus:ring-2 focus:ring-[#FFC107]/25 focus:bg-white outline-none text-sm text-[#171717] transition"
                     autoComplete="current-password"
                     required
                   />
@@ -160,7 +160,7 @@ export function LoginView({ lang, setLang, onSuccess }: LoginViewProps) {
 
               <button
                 disabled={loading}
-                className="w-full py-3 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-900 font-medium text-sm cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-[12px] bg-[#FFC107] hover:bg-[#F5B700] text-[#171717] font-medium text-sm cursor-pointer disabled:opacity-50 transition"
               >
                 {loading ? 'Tekshirilmoqda...' : 'Tizimga kirish'}
               </button>
