@@ -41,7 +41,7 @@ export function BrandIntroScreen({ appName, appReady, onFinish }: BrandIntroScre
 
   return (
     <div
-      className="fixed inset-0 z-[999] bg-[#0B0B0B] flex flex-col items-center justify-center p-6"
+      className="fixed inset-0 z-[999] bg-white flex flex-col items-center justify-center p-6"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)',
@@ -62,12 +62,12 @@ export function BrandIntroScreen({ appName, appReady, onFinish }: BrandIntroScre
           <img
             src="/yagona-logo.png"
             alt={appName}
-            className="w-36 h-36 rounded-[24px] object-contain shadow-lg"
+            className="w-36 h-36 rounded-full object-contain shadow-md"
           />
-          <div className="text-[22px] font-semibold text-[#FFC107] tracking-tight">{appName}</div>
+          <div className="text-[22px] font-semibold text-[#171717] tracking-tight">{appName}</div>
         </div>
       )}
-      <div className="mt-6 flex items-center gap-2 text-[13px] text-white/75">
+      <div className="mt-6 flex items-center gap-2 text-[13px] text-[#444444]">
         <span className="h-4 w-4 rounded-full border-2 border-[#FFC107] border-t-transparent animate-spin" />
         <span>Yuklanmoqda...</span>
       </div>

@@ -4,7 +4,9 @@ import {
   apiFetch,
   createSocket,
   formatSum,
+  getApiBase,
   getOrCreateDeviceId,
+  setApiBaseOverride,
   setGuestToken,
 } from './lib/api';
 import { MapDriver, TaxiMap } from './components/TaxiMap';
@@ -81,6 +83,7 @@ export default function App() {
   const [unpaidDebt, setUnpaidDebt] = useState<number>(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [serverUrl, setServerUrl] = useState(() => getApiBase());
 
   useEffect(() => {
     const t = setTimeout(() => setMinSplashDone(true), 2200);
@@ -202,6 +205,28 @@ export default function App() {
       socket.off('trip:meter', onTripMeter);
     };
   }, [socket]);
+
+  useEffect(() => {
+    if (socket && activeOrder?.id) {
+      socket.emit('join:order', activeOrder.id);
+    }
+  }, [socket, activeOrder?.id]);
+
+  // 8s order status polling fallback on mobile network
+  useEffect(() => {
+    if (!activeOrder?.id || ['completed', 'cancelled'].includes(activeOrder.status)) return;
+    const timer = setInterval(() => {
+      apiFetch(`/api/orders/${activeOrder.id}`)
+        .then((ord) => {
+          setActiveOrder(ord);
+          if (ord.driver_lat && ord.driver_lng) {
+            setLiveDriverPos({ lat: ord.driver_lat, lng: ord.driver_lng });
+          }
+        })
+        .catch(() => {});
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [activeOrder?.id, activeOrder?.status]);
 
   useEffect(() => {
     if (!pickup || !dropoff || openTrip) {
@@ -485,9 +510,29 @@ export default function App() {
               )}
 
               {menuTab === 'help' && (
-                <div className="p-3 rounded-[12px] bg-[#F3F4F6] text-[13px] text-[#444444] space-y-2">
+                <div className="p-3 rounded-[12px] bg-[#F3F4F6] text-[13px] text-[#444444] space-y-2.5">
                   <div className="font-medium text-[#171717]">Qo‘llab-quvvatlash</div>
                   <p>Savol yoki murojaatlar uchun dispetcher bilan bog‘laning.</p>
+                  <div className="pt-2 border-t border-black/5 space-y-1.5">
+                    <div className="text-[11px] font-medium text-[#171717]">Backend server manzili</div>
+                    <input
+                      value={serverUrl}
+                      onChange={(e) => setServerUrl(e.target.value)}
+                      placeholder="https://api.yagonataxi.uz"
+                      className="w-full px-2.5 py-2 rounded-[8px] bg-white border border-black/10 text-[12px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApiBaseOverride(serverUrl);
+                        setMenuOpen(false);
+                        initGuestSession();
+                      }}
+                      className="w-full py-2 rounded-[8px] bg-[#171717] text-[#FFC107] text-[12px] font-medium"
+                    >
+                      Saqlash va qayta ulanish
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

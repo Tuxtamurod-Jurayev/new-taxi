@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: yagona-taxi-api
+    runtime: node
+    plan: starter
+    rootDir: apps/api
+    buildCommand: npm install && npm run build
+    startCommand: node dist/main.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3001
+      - key: DB_PATH
+        value: /opt/render/project/src/apps/api/data/yagona_taxi.sqlite
+    disk:
+      name: yagona-sqlite-data
+      mountPath: /opt/render/project/src/apps/api/data
+      sizeGB: 5

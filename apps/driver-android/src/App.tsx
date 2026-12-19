@@ -4,8 +4,10 @@ import {
   apiFetch,
   createSocket,
   formatSum,
+  getApiBase,
   getOrCreateDeviceId,
   getRefreshToken,
+  setApiBaseOverride,
   setSessionTokens,
 } from './lib/api';
 import { BrandIntroScreen } from './components/BrandIntroScreen';
@@ -25,6 +27,8 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
+  const [showServerCfg, setShowServerCfg] = useState(false);
+  const [serverUrl, setServerUrl] = useState(() => getApiBase());
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -84,11 +88,13 @@ export default function App() {
   async function loadDriverState() {
     try {
       setError(null);
-      const [wal, avail, myOrds] = await Promise.all([
+      const [drvStats, wal, avail, myOrds] = await Promise.all([
+        apiFetch('/api/driver/stats'),
         apiFetch('/api/finance/wallet'),
         apiFetch('/api/orders/available'),
         apiFetch('/api/orders/my'),
       ]);
+      setIsOnline(Boolean(drvStats?.is_online));
       setWalletData(wal);
       setAvailableOrders(avail);
       const cur = myOrds.find((o: any) => !['completed', 'cancelled'].includes(o.status));
@@ -97,6 +103,73 @@ export default function App() {
       setError(e.message);
     }
   }
+
+  // Join active order socket room
+  useEffect(() => {
+    if (socket && activeOrder?.id) {
+      socket.emit('join:order', activeOrder.id);
+    }
+  }, [socket, activeOrder?.id]);
+
+  // Real-time GPS watch when online or on an active trip
+  useEffect(() => {
+    if (!auth?.token || (!isOnline && !activeOrder)) return;
+    if (!navigator.geolocation) return;
+
+    const sendCoords = (pos: GeolocationPosition) => {
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      const accuracy = Math.round(pos.coords.accuracy || 10);
+      const heading = Math.round(pos.coords.heading || 0);
+      const speed = Number(pos.coords.speed || 0);
+
+      apiFetch('/api/driver/location', {
+        method: 'POST',
+        body: JSON.stringify({ lat, lng, heading, accuracy, speed }),
+      }).catch(() => {});
+
+      if (activeOrder?.id && activeOrder.status === 'in_progress') {
+        apiFetch(`/api/orders/${activeOrder.id}/locations`, {
+          method: 'POST',
+          body: JSON.stringify({
+            points: [
+              {
+                lat,
+                lng,
+                accuracy,
+                speed,
+                heading,
+                recordedAt: new Date().toISOString(),
+              },
+            ],
+          }),
+        }).catch(() => {});
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(sendCoords, () => {}, {
+      enableHighAccuracy: true,
+      timeout: 8000,
+    });
+
+    const watchId = navigator.geolocation.watchPosition(sendCoords, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 4000,
+      timeout: 10000,
+    });
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [auth?.token, isOnline, activeOrder?.id, activeOrder?.status]);
+
+  // 10s polling fallback for available orders when online
+  useEffect(() => {
+    if (!auth?.token || !isOnline || activeOrder) return;
+    const timer = setInterval(() => {
+      apiFetch('/api/orders/available')
+        .then(setAvailableOrders)
+        .catch(() => {});
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [auth?.token, isOnline, activeOrder?.id]);
 
   useEffect(() => {
     if (!socket) return;
@@ -329,6 +402,36 @@ export default function App() {
           >
             {busy ? 'Kirilmoqda...' : 'Kirish'}
           </button>
+
+          <div className="pt-1 border-t border-black/5">
+            <button
+              type="button"
+              onClick={() => setShowServerCfg(!showServerCfg)}
+              className="text-[12px] text-[#2878D0] underline"
+            >
+              {showServerCfg ? 'Server sozlamasini yopish' : 'Server manzilini sozlash'}
+            </button>
+            {showServerCfg && (
+              <div className="mt-2 flex gap-2">
+                <input
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  placeholder="https://api.yagonataxi.uz"
+                  className="flex-1 px-3 py-2 rounded-[10px] bg-[#F3F4F6] text-[12px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApiBaseOverride(serverUrl);
+                    setShowServerCfg(false);
+                  }}
+                  className="px-3 py-2 rounded-[10px] bg-[#171717] text-[#FFC107] text-[12px] font-medium"
+                >
+                  Saqlash
+                </button>
+              </div>
+            )}
+          </div>
         </form>
       </div>
     );

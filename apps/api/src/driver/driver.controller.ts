@@ -39,11 +39,29 @@ export class DriverController {
     return driver;
   }
 
+  @Post('online')
+  setOnline(
+    @Req() req: { user: JwtPayload },
+    @Body() body: { isOnline: boolean },
+  ) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(req.user.sub) as any;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+    if (driver.verification_status !== 'approved') {
+      throw new ForbiddenException('Haydovchi akkaunti hali tasdiqlanmagan');
+    }
+
+    const next = body?.isOnline ? 1 : 0;
+    this.database.db
+      .prepare(`UPDATE drivers SET is_online = ? WHERE id = ?`)
+      .run(next, driver.id);
+    return { ok: true, is_online: next };
+  }
+
   @Post('toggle-online')
-  toggleOnline() {
-    throw new ForbiddenException(
-      "Haydovchini linyaga chiqarish va tushirish faqat administrator tomonidan boshqariladi",
-    );
+  toggleOnline(@Req() req: { user: JwtPayload }, @Body() body: { isOnline?: boolean }) {
+    return this.setOnline(req, { isOnline: Boolean(body?.isOnline) });
   }
 
   @Put('vehicle')

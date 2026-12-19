@@ -65,6 +65,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     year: new Date().getFullYear(),
     colorId: 'col_oq',
     plateNumber: '',
+    initialBalance: 20000,
     putOnline: true,
   });
   const [catalogBrands, setCatalogBrands] = useState<any[]>([]);
@@ -522,6 +523,16 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 placeholder="Parol (avto yoki qo‘lda)"
                 value={newDriver.password}
                 onChange={(e) => setNewDriver({ ...newDriver, password: e.target.value })}
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+              />
+              <input
+                type="number"
+                min={0}
+                placeholder="Boshlang‘ich balans (so‘m)"
+                value={newDriver.initialBalance}
+                onChange={(e) =>
+                  setNewDriver({ ...newDriver, initialBalance: Number(e.target.value) })
+                }
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
               />
             </div>

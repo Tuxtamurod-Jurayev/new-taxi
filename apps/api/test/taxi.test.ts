@@ -43,41 +43,41 @@ describe('Yagona Taxi Core Business Logic', () => {
     ordersService = new OrdersService(dbService, createMockGateway());
   });
 
-  it('calculates tiered fare accurately (2km=5000, +1400/km Standart; Komfort >= +1000; idle wait)', () => {
+  it('calculates tiered fare accurately (2km=7000, +2900/km Standart; Komfort 9500, +3900/km; idle wait)', () => {
     const standart: TariffSnapshot = {
       id: 'tar_standard',
       name: 'Standart',
       zone: 'Toshkent',
-      base_fare: 5000,
+      base_fare: 7000,
       included_km: 2,
-      per_km_rate: 1400,
-      min_fare: 5000,
+      per_km_rate: 2900,
+      min_fare: 7000,
       free_wait_seconds: 60,
-      wait_rate_per_min: 500,
-      idle_wait_rate_per_min: 800,
+      wait_rate_per_min: 3000,
+      idle_wait_rate_per_min: 3000,
       cancel_fee: 0,
     };
     const komfort: TariffSnapshot = {
       id: 'tar_comfort',
       name: 'Komfort',
       zone: 'Toshkent',
-      base_fare: 6000,
+      base_fare: 9500,
       included_km: 2,
-      per_km_rate: 2400,
-      min_fare: 6000,
+      per_km_rate: 3900,
+      min_fare: 9500,
       free_wait_seconds: 60,
-      wait_rate_per_min: 1500,
-      idle_wait_rate_per_min: 1800,
+      wait_rate_per_min: 4500,
+      idle_wait_rate_per_min: 4500,
       cancel_fee: 3000,
     };
-    assert.equal(calculateFare(standart, 2, 45), 5000);
-    assert.equal(calculateFare(standart, 5, 45), 9200);
-    assert.equal(calculateFare(komfort, 2, 45), 6000);
-    assert.equal(calculateFare(komfort, 5, 45), 13200);
+    assert.equal(calculateFare(standart, 2, 45), 7000);
+    assert.equal(calculateFare(standart, 5, 45), 15700);
+    assert.equal(calculateFare(komfort, 2, 45), 9500);
+    assert.equal(calculateFare(komfort, 5, 45), 21200);
 
-    const idle = computeIdleWaitCharge(standart, 150); // 150s - 30s = 120s = 2 min * 800 = 1600
+    const idle = computeIdleWaitCharge(standart, 150); // 150s - 30s = 120s = 2 min * 3000 = 6000
     assert.equal(idle.idleMinutes, 2);
-    assert.equal(idle.idleFee, 1600);
+    assert.equal(idle.idleFee, 6000);
   });
 
   it('filters low accuracy, duplicate, and teleport GPS jumps', () => {
@@ -785,5 +785,79 @@ describe('Yagona Taxi Core Business Logic', () => {
     const mon = adminController.getSystemMonitoring();
     assert.equal(mon.dbIntegrity, 'ok');
     assert.ok(mon.memoryMb > 0);
+  });
+
+  it('24/7 Real Flow: updated tariffs (7000/2900 & 9500/3900), simplified driver creation -> login -> online -> real order acceptance', async () => {
+    const gateway = createMockGateway();
+    const finance = new FinanceService(dbService, gateway);
+    const finOrders = new OrdersService(dbService, gateway, finance);
+    const adminController = new AdminController(dbService, finOrders);
+    const authService = new AuthService(dbService);
+    const authController = new AuthController(authService);
+    const drvController = new DriverController(dbService, gateway);
+    const pubController = new PublicOrdersController(finOrders, finance, dbService);
+
+    // 1. Verify updated tariff rates
+    const tariffs = finOrders.getActiveTariffs() as any[];
+    const std = tariffs.find((t) => t.id === 'tar_standard');
+    const comf = tariffs.find((t) => t.id === 'tar_comfort');
+    assert.equal(std.base_fare, 7000);
+    assert.equal(std.min_fare, 7000);
+    assert.equal(std.per_km_rate, 2900);
+    assert.equal(comf.base_fare, 9500);
+    assert.equal(comf.min_fare, 9500);
+    assert.equal(comf.per_km_rate, 3900);
+
+    // 2. Admin creates driver with simplified fields + default initialBalance (20 000)
+    const created = adminController.createDriver(
+      { user: { sub: 'usr_admin', phone: '+998901000001', activeRole: 'admin', roles: ['admin'] } },
+      {
+        phone: '+998904445566',
+        firstName: 'Rustam',
+        lastName: 'Aliyev',
+        plateNumber: '01R444RA',
+        initialBalance: 25000,
+      },
+    );
+    assert.equal(created.ok, true);
+    assert.equal(finance.getWalletSummary(created.driverId).wallet.balance, 25000);
+
+    // 3. Driver logs in using generated credentials -> sets online -> updates GPS -> sees & accepts guest order
+    const login = authController.driverLogin({
+      username: created.credentials.username,
+      password: created.credentials.password,
+      deviceId: 'real-android-phone-1',
+    }) as any;
+    assert.ok(login.token);
+
+    const onRes = drvController.setOnline(
+      { user: { sub: login.user.id, phone: login.user.phone, activeRole: 'driver', roles: ['driver'] } },
+      { isOnline: true },
+    );
+    assert.equal(onRes.is_online, 1);
+
+    drvController.updateLocation(
+      { user: { sub: login.user.id, phone: login.user.phone, activeRole: 'driver', roles: ['driver'] } },
+      { lat: 41.3111, lng: 69.2797, accuracy: 10 },
+    );
+
+    const sess = pubController.createOrRestoreGuestSession({ deviceId: 'guest-phone-99' });
+    const ord = await finOrders.createOrder(sess.userId, {
+      pickupAddress: 'Amir Temur',
+      dropoffAddress: 'Chorsu',
+      pickupLat: 41.3112,
+      pickupLng: 69.2798,
+      dropoffLat: 41.3265,
+      dropoffLng: 69.2345,
+      tariffId: 'tar_standard',
+    });
+    assert.ok(ord.estimated_price >= 7000);
+
+    const avail = finOrders.getAvailableOrders(login.user.id);
+    assert.ok(avail.some((o: any) => o.id === ord.id));
+
+    const accepted = finOrders.acceptOrder(ord.id, login.user.id);
+    assert.equal(accepted.status, 'accepted');
+    assert.equal(accepted.driver_id, created.driverId);
   });
 });

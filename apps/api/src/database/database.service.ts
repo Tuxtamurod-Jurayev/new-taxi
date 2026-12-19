@@ -113,6 +113,20 @@ export class DatabaseService implements OnModuleInit {
       this.db.exec(`ALTER TABLE orders ADD COLUMN customer_guest_id TEXT`);
     }
 
+    // Upgrade default tariff rates if still on old seeded values
+    this.db
+      .prepare(
+        `UPDATE tariffs SET base_fare = 7000, min_fare = 7000, per_km_rate = 2900
+         WHERE id = 'tar_standard' AND base_fare = 5000 AND per_km_rate = 1400`,
+      )
+      .run();
+    this.db
+      .prepare(
+        `UPDATE tariffs SET base_fare = 9500, min_fare = 9500, per_km_rate = 3900
+         WHERE id = 'tar_comfort' AND base_fare = 6000 AND per_km_rate = 2400`,
+      )
+      .run();
+
     const dlCols = this.db.prepare(`PRAGMA table_info(driver_locations)`).all() as Array<{ name: string }>;
     const dlNames = new Set(dlCols.map((c) => c.name));
     if (!dlNames.has('speed')) {
@@ -876,8 +890,8 @@ export class DatabaseService implements OnModuleInit {
     this.db
       .prepare(
         `INSERT INTO tariffs (id, name, zone, base_fare, included_km, per_km_rate, min_fare, free_wait_seconds, wait_rate_per_min, idle_wait_rate_per_min, cancel_fee, is_active)
-         VALUES ('tar_standard', 'Standart', 'Toshkent', 5000, 2, 1400, 5000, 60, 3000, 3000, 0, 1),
-                ('tar_comfort', 'Komfort', 'Toshkent', 6000, 2, 2400, 6000, 60, 4500, 4500, 3000, 1)`,
+         VALUES ('tar_standard', 'Standart', 'Toshkent', 7000, 2, 2900, 7000, 60, 3000, 3000, 0, 1),
+                ('tar_comfort', 'Komfort', 'Toshkent', 9500, 2, 3900, 9500, 60, 4500, 4500, 3000, 1)`,
       )
       .run();
 

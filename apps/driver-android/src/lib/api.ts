@@ -13,6 +13,11 @@ export function getApiBase(): string {
   );
 }
 
+export function setApiBaseOverride(url: string | null) {
+  if (url && url.trim()) localStorage.setItem(API_OVERRIDE_KEY, url.trim().replace(/\/+$/, ''));
+  else localStorage.removeItem(API_OVERRIDE_KEY);
+}
+
 export function getOrCreateDeviceId(): string {
   let id = localStorage.getItem(DEVICE_KEY);
   if (!id) {

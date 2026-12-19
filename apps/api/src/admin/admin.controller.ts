@@ -163,9 +163,9 @@ export class AdminController {
       lastName: string;
       username?: string;
       password?: string;
-      passportNumber: string;
-      licenseNumber: string;
-      serviceType: 'passenger' | 'cargo';
+      passportNumber?: string;
+      licenseNumber?: string;
+      serviceType?: 'passenger' | 'cargo';
       brandId?: string;
       modelId?: string;
       trimId?: string;
@@ -177,6 +177,7 @@ export class AdminController {
       color?: string;
       vehiclePhoto?: string;
       documentPhoto?: string;
+      initialBalance?: number;
       putOnline?: boolean;
       maxDevices?: number;
     },
@@ -309,12 +310,13 @@ export class AdminController {
       )
       .run(driverId);
 
+    const initialBalance = Math.max(0, Math.round(Number(body.initialBalance ?? 20000)));
     this.database.db
       .prepare(
         `INSERT OR IGNORE INTO driver_wallets (id, driver_id, balance, reserved_balance, currency, status)
-         VALUES (?, ?, 0, 0, 'UZS', 'active')`,
+         VALUES (?, ?, ?, 0, 'UZS', 'active')`,
       )
-      .run(uid('wal'), driverId);
+      .run(uid('wal'), driverId, initialBalance);
 
     this.logAction(req.user.sub, 'create_driver', 'driver', driverId, {
       phone,
