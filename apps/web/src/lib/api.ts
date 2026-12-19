@@ -22,7 +22,11 @@ export function setToken(token: string | null) {
   else localStorage.removeItem('yagona_token');
 }
 
-const API_BASE = (import.meta as any).env?.VITE_API_URL || '';
+const envApiUrl = ((import.meta as any).env?.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const isLocalHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const API_BASE = envApiUrl || (isLocalHost ? '' : 'https://yagona-taxi-api.onrender.com');
 
 export async function apiFetch<T = any>(
   path: string,
