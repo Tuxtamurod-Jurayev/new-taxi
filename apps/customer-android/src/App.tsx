@@ -48,13 +48,27 @@ function speakUz(text: string) {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(text);
-      utt.lang = 'uz-UZ';
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const uzVoice = voices.find((v) => v.lang?.toLowerCase().startsWith('uz'));
+      if (uzVoice) {
+        utt.voice = uzVoice;
+        utt.lang = uzVoice.lang;
+      }
       utt.rate = 0.95;
       window.speechSynthesis.speak(utt);
     }
   } catch {
     // ignore tts errors
   }
+}
+
+function isPlaceholderTashkent(lat?: number | null, lng?: number | null, pickup?: Place | null): boolean {
+  if (lat == null || lng == null) return true;
+  const nearTashkent = Math.abs(lat - 41.3111) < 0.0005 && Math.abs(lng - 69.2797) < 0.0005;
+  if (!nearTashkent || !pickup) return false;
+  const dLat = Math.abs(pickup.lat - 41.3111);
+  const dLng = Math.abs(pickup.lng - 69.2797);
+  return dLat > 0.45 || dLng > 0.45;
 }
 
 export default function App() {
@@ -233,11 +247,15 @@ export default function App() {
         return;
       }
       setActiveOrder(ord);
-      if (ord.driver_lat && ord.driver_lng) {
+      if (ord.driver_lat && ord.driver_lng && !isPlaceholderTashkent(ord.driver_lat, ord.driver_lng, pickup)) {
         setLiveDriverPos({ lat: ord.driver_lat, lng: ord.driver_lng });
       }
     };
-    const onDriverLoc = (p: any) => setLiveDriverPos({ lat: p.lat, lng: p.lng });
+    const onDriverLoc = (p: any) => {
+      if (!isPlaceholderTashkent(p.lat, p.lng, pickup)) {
+        setLiveDriverPos({ lat: p.lat, lng: p.lng });
+      }
+    };
     const onTripMeter = (p: any) => setLiveMeter(p);
 
     socket.on('order:updated', onOrderUpdated);
@@ -256,7 +274,7 @@ export default function App() {
     }
   }, [socket, activeOrder?.id]);
 
-  // 8s order status polling fallback on mobile network
+  // 3s order status polling fallback on mobile network
   useEffect(() => {
     if (!activeOrder?.id || ['completed', 'cancelled'].includes(activeOrder.status)) return;
     const timer = setInterval(() => {
@@ -269,14 +287,14 @@ export default function App() {
             return;
           }
           setActiveOrder(ord);
-          if (ord.driver_lat && ord.driver_lng) {
+          if (ord.driver_lat && ord.driver_lng && !isPlaceholderTashkent(ord.driver_lat, ord.driver_lng, pickup)) {
             setLiveDriverPos({ lat: ord.driver_lat, lng: ord.driver_lng });
           }
         })
         .catch(() => {});
-    }, 8000);
+    }, 3000);
     return () => clearInterval(timer);
-  }, [activeOrder?.id, activeOrder?.status]);
+  }, [activeOrder?.id, activeOrder?.status, pickup?.lat, pickup?.lng]);
 
   useEffect(() => {
     if (!pickup || !dropoff || openTrip) {
@@ -365,7 +383,7 @@ export default function App() {
     }
     if (activeOrder.status === 'completed' && !announcedRef.current.completed) {
       announcedRef.current.completed = true;
-      setArrivalBanner(null);
+      setArrivalBanner('Manzilga yetib keldingiz!');
       speakUz('Manzilga yetib keldingiz');
     }
   }, [activeOrder?.id, activeOrder?.status]);
@@ -535,6 +553,21 @@ export default function App() {
           <MIcon name="my_location" className="text-[20px]" />
         </button>
       </header>
+
+      {arrivalBanner && (
+        <div
+          className="fixed left-4 right-4 z-[750] p-3.5 rounded-[14px] bg-[#16A36A] text-white text-[14px] font-semibold flex items-center justify-between gap-2 shadow-lg"
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 68px)' }}
+        >
+          <div className="flex items-center gap-2">
+            <MIcon name="check_circle" className="text-[20px]" />
+            <span>{arrivalBanner}</span>
+          </div>
+          <button type="button" onClick={() => setArrivalBanner(null)} className="text-white/80">
+            <MIcon name="close" className="text-[18px]" />
+          </button>
+        </div>
+      )}
 
       {/* Map */}
       <div className="flex-1 relative">
@@ -861,18 +894,24 @@ export default function App() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[14px] font-medium text-[#171717]">{tar.name}</span>
-                      <span
-                        className={`h-7 w-7 rounded-full flex items-center justify-center ${
-                          isComfort
-                            ? 'bg-[#171717] text-[#FFC107]'
-                            : 'bg-white text-[#171717] border border-black/10'
-                        }`}
-                      >
-                        <MIcon
-                          name={isComfort ? 'local_taxi' : 'directions_car'}
-                          className="text-[17px]"
-                        />
-                      </span>
+                      {isComfort ? (
+                        <span className="h-8 w-8 rounded-[10px] bg-[#171717] text-[#FFC107] flex items-center justify-center shadow-xs">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 11l1.6-4.4A2 2 0 018.5 5.3h7a2 2 0 011.9 1.3L19 11M4 11h16a1 1 0 011 1v4.5a1 1 0 01-1 1h-1v1a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-1H4a1 1 0 01-1-1V12a1 1 0 011-1z" stroke="#FFC107" strokeWidth="1.7" strokeLinejoin="round"/>
+                            <circle cx="7.5" cy="14" r="1" fill="#FFC107"/>
+                            <circle cx="16.5" cy="14" r="1" fill="#FFC107"/>
+                            <path d="M10 3h4" stroke="#FFC107" strokeWidth="1.7" strokeLinecap="round"/>
+                          </svg>
+                        </span>
+                      ) : (
+                        <span className="h-8 w-8 rounded-[10px] bg-white border border-black/10 text-[#171717] flex items-center justify-center">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                            <path d="M5 12l1.5-4.2A2 2 0 018.4 6.5h7.2a2 2 0 011.9 1.3L19 12M4 12h16a1 1 0 011 1v4a1 1 0 01-1 1h-1v1a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-1H4a1 1 0 01-1-1v-4a1 1 0 011-1z" stroke="#171717" strokeWidth="1.7" strokeLinejoin="round"/>
+                            <circle cx="7.5" cy="15" r="1" fill="#171717"/>
+                            <circle cx="16.5" cy="15" r="1" fill="#171717"/>
+                          </svg>
+                        </span>
+                      )}
                     </div>
                     <div className="text-[16px] font-semibold text-[#171717] mt-1.5">
                       {formatSum(

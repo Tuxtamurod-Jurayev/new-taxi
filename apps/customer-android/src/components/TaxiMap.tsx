@@ -51,20 +51,21 @@ function makeCircleIcon(color: string, label: string) {
   });
 }
 
-function makeCarIcon(bgColor = '#fef08a', stroke = '#1e293b', heading = 0) {
+function makeCarIcon(bgColor = '#FFC107', stroke = '#171717', heading = 0) {
   return L.divIcon({
     className: '',
-    html: `<div style="width:36px;height:36px;border-radius:9999px;background:${bgColor};border:2.5px solid #ffffff;box-shadow:0 4px 14px rgba(15,23,42,.22);display:flex;align-items:center;justify-content:center;transform:rotate(${heading}deg);transition:transform .25s ease;">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="${stroke}" stroke="${stroke}" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="6" y="3" width="12" height="18" rx="4" fill="${stroke}" />
-        <rect x="8" y="6" width="8" height="4" rx="1" fill="#ffffff" />
-        <rect x="8" y="14" width="8" height="3.5" rx="1" fill="#ffffff" />
-        <circle cx="8" cy="4.2" r="0.8" fill="#fef08a" />
-        <circle cx="16" cy="4.2" r="0.8" fill="#fef08a" />
+    html: `<div style="width:40px;height:40px;border-radius:9999px;background:#ffffff;border:2.5px solid ${bgColor};box-shadow:0 6px 16px rgba(15,23,42,.28);display:flex;align-items:center;justify-content:center;transform:rotate(${heading}deg);transition:transform .3s ease;">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <rect x="6.5" y="2.5" width="11" height="19" rx="4.5" fill="${bgColor}" stroke="${stroke}" stroke-width="1.4"/>
+        <rect x="8.2" y="5.5" width="7.6" height="4.2" rx="1.2" fill="${stroke}"/>
+        <rect x="8.5" y="14.2" width="7" height="3.2" rx="1" fill="${stroke}"/>
+        <rect x="9.8" y="10.4" width="4.4" height="2.4" rx="0.6" fill="#ffffff" stroke="${stroke}" stroke-width="0.7"/>
+        <circle cx="8.2" cy="3.6" r="0.9" fill="#ffffff"/>
+        <circle cx="15.8" cy="3.6" r="0.9" fill="#ffffff"/>
       </svg>
     </div>`,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
   });
 }
 

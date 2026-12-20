@@ -788,10 +788,20 @@ export class DatabaseService implements OnModuleInit {
       this.db.prepare(`INSERT INTO roles (name) VALUES ('customer'), ('driver'), ('admin')`).run();
     }
 
+    const isTestMode =
+      process.env.NODE_ENV === 'test' ||
+      process.env.SEED_DEMO === 'true' ||
+      process.argv.some((a) => a.includes('test'));
+
     const existingUsers = this.db.prepare('SELECT COUNT(*) as cnt FROM users').get() as {
       cnt: number;
     };
-    if (existingUsers.cnt > 0) return;
+    if (existingUsers.cnt > 0) {
+      if (!isTestMode) {
+        this.cleanupDemoData();
+      }
+      return;
+    }
 
     const getRoleId = (name: string) =>
       (this.db.prepare('SELECT id FROM roles WHERE name = ?').get(name) as { id: number }).id;
@@ -814,40 +824,43 @@ export class DatabaseService implements OnModuleInit {
     assignRole.run('usr_admin', rAdmin);
     assignRole.run('usr_admin', rCustomer);
 
-    // 2. Customer user
-    insertUser.run('usr_cust_1', '+998901000002', 'Aziza', 'Rahimova', defaultPass);
-    assignRole.run('usr_cust_1', rCustomer);
-    this.db
-      .prepare(`INSERT INTO customers (id, user_id, rating, total_orders) VALUES (?, ?, 4.95, 14)`)
-      .run('cust_1', 'usr_cust_1');
+    if (isTestMode) {
+      // 2. Customer user (test only)
+      insertUser.run('usr_cust_1', '+998901000002', 'Aziza', 'Rahimova', defaultPass);
+      assignRole.run('usr_cust_1', rCustomer);
+      this.db
+        .prepare(`INSERT INTO customers (id, user_id, rating, total_orders) VALUES (?, ?, 4.95, 14)`)
+        .run('cust_1', 'usr_cust_1');
 
-    // 3. Approved Driver 1 (also has customer role - multi-role demo!)
-    insertUser.run('usr_drv_1', '+998901000003', 'Jasur', 'Toshmatov', defaultPass);
-    assignRole.run('usr_drv_1', rDriver);
-    assignRole.run('usr_drv_1', rCustomer);
-    this.db
-      .prepare(`INSERT INTO customers (id, user_id, rating, total_orders) VALUES (?, ?, 5.0, 3)`)
-      .run('cust_drv1', 'usr_drv_1');
-    this.db
-      .prepare(
-        `INSERT INTO drivers (id, user_id, passport_number, license_number, verification_status, is_online, is_busy, rating, total_trips, daily_earnings, total_earnings)
-         VALUES (?, ?, 'AA1234567', 'DL998877', 'approved', 1, 0, 4.92, 128, 185000, 14250000)`,
-      )
-      .run('drv_1', 'usr_drv_1');
-    this.db
-      .prepare(
-        `INSERT INTO vehicles (id, driver_id, brand, model, plate_number, color)
-         VALUES ('veh_1', 'drv_1', 'Chevrolet', 'Cobalt', '01 A 777 AA', 'Oq')`,
-      )
-      .run();
-    this.db
-      .prepare(
-        `INSERT INTO driver_locations (driver_id, lat, lng, heading) VALUES ('drv_1', 41.3111, 69.2797, 45)`,
-      )
-      .run();
+      // 3. Approved Driver 1 (test only)
+      insertUser.run('usr_drv_1', '+998901000003', 'Jasur', 'Toshmatov', defaultPass);
+      assignRole.run('usr_drv_1', rDriver);
+      assignRole.run('usr_drv_1', rCustomer);
+      this.db
+        .prepare(`INSERT INTO customers (id, user_id, rating, total_orders) VALUES (?, ?, 5.0, 3)`)
+        .run('cust_drv1', 'usr_drv_1');
+      this.db
+        .prepare(
+          `INSERT INTO drivers (id, user_id, passport_number, license_number, verification_status, is_online, is_busy, rating, total_trips, daily_earnings, total_earnings)
+           VALUES (?, ?, 'AA1234567', 'DL998877', 'approved', 1, 0, 4.92, 128, 185000, 14250000)`,
+        )
+        .run('drv_1', 'usr_drv_1');
+      this.db
+        .prepare(
+          `INSERT INTO vehicles (id, driver_id, brand, model, plate_number, color)
+           VALUES ('veh_1', 'drv_1', 'Chevrolet', 'Cobalt', '01 A 777 AA', 'Oq')`,
+        )
+        .run();
+      this.db
+        .prepare(
+          `INSERT INTO driver_locations (driver_id, lat, lng, heading) VALUES ('drv_1', 41.3111, 69.2797, 45)`,
+        )
+        .run();
+    }
 
-    // 4. Approved Driver 2
-    insertUser.run('usr_drv_2', '+998901000004', 'Bobur', 'Aliyev', defaultPass);
+    if (isTestMode) {
+      // 4. Approved Driver 2 (test only)
+      insertUser.run('usr_drv_2', '+998901000004', 'Bobur', 'Aliyev', defaultPass);
     assignRole.run('usr_drv_2', rDriver);
     this.db
       .prepare(
@@ -889,6 +902,7 @@ export class DatabaseService implements OnModuleInit {
                 ('doc_2', 'drv_3', 'license', 'DL112233', 'pending')`,
       )
       .run();
+    }
 
     // 6. Tariffs (Standart: 2km=5000, +1400/km, wait 3000/min (50/s); Komfort: 2km=6000, +2400/km, wait 4500/min (75/s))
     this.db
@@ -921,22 +935,24 @@ export class DatabaseService implements OnModuleInit {
       )
       .run();
 
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO driver_wallets (id, driver_id, balance, reserved_balance, currency, status)
-         VALUES ('wal_1', 'drv_1', 100000, 0, 'UZS', 'active'),
-                ('wal_2', 'drv_2', 50000, 0, 'UZS', 'active'),
-                ('wal_3', 'drv_3', 0, 0, 'UZS', 'active')`,
-      )
-      .run();
+    if (isTestMode) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO driver_wallets (id, driver_id, balance, reserved_balance, currency, status)
+           VALUES ('wal_1', 'drv_1', 100000, 0, 'UZS', 'active'),
+                  ('wal_2', 'drv_2', 50000, 0, 'UZS', 'active'),
+                  ('wal_3', 'drv_3', 0, 0, 'UZS', 'active')`,
+        )
+        .run();
 
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO driver_transactions (id, driver_id, wallet_id, transaction_type, amount, balance_before, balance_after, reference_id, description, status)
-         VALUES ('tx_seed_1', 'drv_1', 'wal_1', 'topup', 100000, 0, 100000, 'init_seed_1', 'Boshlang‘ich balans', 'completed'),
-                ('tx_seed_2', 'drv_2', 'wal_2', 'topup', 50000, 0, 50000, 'init_seed_2', 'Boshlang‘ich balans', 'completed')`,
-      )
-      .run();
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO driver_transactions (id, driver_id, wallet_id, transaction_type, amount, balance_before, balance_after, reference_id, description, status)
+           VALUES ('tx_seed_1', 'drv_1', 'wal_1', 'topup', 100000, 0, 100000, 'init_seed_1', 'Boshlang‘ich balans', 'completed'),
+                  ('tx_seed_2', 'drv_2', 'wal_2', 'topup', 50000, 0, 50000, 'init_seed_2', 'Boshlang‘ich balans', 'completed')`,
+        )
+        .run();
+    }
 
     this.db
       .prepare(
@@ -958,8 +974,9 @@ export class DatabaseService implements OnModuleInit {
       )
       .run();
 
-    // 7. Sample Completed Orders & Trips for Admin Reports & History
-    const snap = JSON.stringify({
+    if (isTestMode) {
+      // 7. Sample Completed Orders & Trips (test only)
+      const snap = JSON.stringify({
       id: 'tar_standard',
       name: 'Standart',
       zone: 'Toshkent',
@@ -1011,9 +1028,50 @@ export class DatabaseService implements OnModuleInit {
          VALUES ('cmp_demo_1', 'ord_demo_2', 'usr_cust_1', 'Konditsioner', 'Safar davomida konditsioner yoqilmadi', 'open')`,
       )
       .run();
+    }
 
     // Suppress unused import lint if any
     void createHash;
+  }
+
+  private cleanupDemoData() {
+    try {
+      const demoOrderIds = ['ord_demo_1', 'ord_demo_2'];
+      for (const oid of demoOrderIds) {
+        this.db.prepare(`DELETE FROM ratings WHERE order_id = ?`).run(oid);
+        this.db.prepare(`DELETE FROM complaints WHERE order_id = ?`).run(oid);
+        this.db.prepare(`DELETE FROM payments WHERE order_id = ?`).run(oid);
+        this.db.prepare(`DELETE FROM trips WHERE order_id = ?`).run(oid);
+        this.db.prepare(`DELETE FROM orders WHERE id = ?`).run(oid);
+      }
+      this.db.prepare(`DELETE FROM driver_transactions WHERE id IN ('tx_seed_1', 'tx_seed_2')`).run();
+      this.db.prepare(`DELETE FROM driver_wallets WHERE id IN ('wal_1', 'wal_2', 'wal_3')`).run();
+      for (const did of ['drv_1', 'drv_2', 'drv_3']) {
+        const hasOrders = this.db.prepare(`SELECT 1 FROM orders WHERE driver_id = ? LIMIT 1`).get(did);
+        if (!hasOrders) {
+          this.db.prepare(`DELETE FROM driver_documents WHERE driver_id = ?`).run(did);
+          this.db.prepare(`DELETE FROM driver_locations WHERE driver_id = ?`).run(did);
+          this.db.prepare(`DELETE FROM vehicles WHERE driver_id = ?`).run(did);
+          this.db.prepare(`DELETE FROM drivers WHERE id = ?`).run(did);
+        }
+      }
+      for (const cid of ['cust_1', 'cust_drv1']) {
+        const hasOrders = this.db.prepare(`SELECT 1 FROM orders WHERE customer_id = ? LIMIT 1`).get(cid);
+        if (!hasOrders) {
+          this.db.prepare(`DELETE FROM customers WHERE id = ?`).run(cid);
+        }
+      }
+      for (const uid of ['usr_cust_1', 'usr_drv_1', 'usr_drv_2', 'usr_drv_3']) {
+        const hasDrv = this.db.prepare(`SELECT 1 FROM drivers WHERE user_id = ? LIMIT 1`).get(uid);
+        const hasCust = this.db.prepare(`SELECT 1 FROM customers WHERE user_id = ? LIMIT 1`).get(uid);
+        if (!hasDrv && !hasCust) {
+          this.db.prepare(`DELETE FROM user_roles WHERE user_id = ?`).run(uid);
+          this.db.prepare(`DELETE FROM users WHERE id = ?`).run(uid);
+        }
+      }
+    } catch {
+      // Ignore cleanup errors if referenced by user data
+    }
   }
 
   private seedVehicleCatalogAndApk() {

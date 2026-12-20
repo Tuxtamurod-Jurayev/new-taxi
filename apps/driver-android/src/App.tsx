@@ -39,6 +39,7 @@ export default function App() {
   const [routeGeometry, setRouteGeometry] = useState<Array<[number, number]> | undefined>(undefined);
   const [walletData, setWalletData] = useState<any | null>(null);
   const [availableOrders, setAvailableOrders] = useState<any[]>([]);
+  const [completedOrders, setCompletedOrders] = useState<any[]>([]);
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
   const [waitCountdown, setWaitCountdown] = useState(60);
   const [paidWaitInfo, setPaidWaitInfo] = useState({ seconds: 0, charge: 0 });
@@ -90,24 +91,49 @@ export default function App() {
   async function loadDriverState() {
     try {
       setError(null);
-      const [drvStats, wal, avail, myOrds] = await Promise.all([
+      const [statsRes, walRes, availRes, myRes] = await Promise.allSettled([
         apiFetch('/api/driver/stats'),
         apiFetch('/api/finance/wallet'),
         apiFetch('/api/orders/available'),
         apiFetch('/api/orders/my'),
       ]);
-      setIsOnline(Boolean(drvStats?.is_online));
-      setDriverStats(drvStats);
-      if (drvStats?.preferred_tariff) {
-        setPreferredTariff(drvStats.preferred_tariff);
+      if (statsRes.status === 'fulfilled') {
+        const drvStats = statsRes.value;
+        setIsOnline(Boolean(drvStats?.is_online));
+        setDriverStats(drvStats);
+        if (drvStats?.preferred_tariff) {
+          setPreferredTariff(drvStats.preferred_tariff);
+        }
       }
-      setWalletData(wal);
-      setAvailableOrders(avail);
-      const cur = myOrds.find((o: any) => !['completed', 'cancelled'].includes(o.status));
-      if (cur) setActiveOrder(cur);
+      if (walRes.status === 'fulfilled') {
+        setWalletData(walRes.value);
+      }
+      if (availRes.status === 'fulfilled') {
+        setAvailableOrders(availRes.value || []);
+      }
+      if (myRes.status === 'fulfilled') {
+        const myOrds = myRes.value || [];
+        setCompletedOrders(myOrds.filter((o: any) => o.status === 'completed'));
+        const cur = myOrds.find((o: any) => !['completed', 'cancelled'].includes(o.status));
+        if (cur) setActiveOrder(cur);
+      }
+      const firstErr = [statsRes, walRes, availRes, myRes].find((r) => r.status === 'rejected') as
+        | PromiseRejectedResult
+        | undefined;
+      if (firstErr) {
+        setError(firstErr.reason?.message || 'Server bilan ulanishda xatolik');
+      }
     } catch (e: any) {
       setError(e.message);
     }
+  }
+
+  function handleReconnect() {
+    setError(null);
+    if (socket && !socket.connected) {
+      socket.connect();
+    }
+    loadDriverState();
   }
 
   // Join active order socket room
@@ -198,15 +224,23 @@ export default function App() {
       setActiveOrder((prev: any) => (!prev || prev.id === ord.id ? ord : prev));
     };
 
+    const onConnect = () => {
+      setError(null);
+      loadDriverState();
+    };
+    socket.on('connect', onConnect);
     socket.on('order:new', onNewOrder);
     socket.on('order:offer_expired', onExpired);
     socket.on('order:closed', onClosed);
     socket.on('order:updated', onUpdated);
+    window.addEventListener('online', handleReconnect);
     return () => {
+      socket.off('connect', onConnect);
       socket.off('order:new', onNewOrder);
       socket.off('order:offer_expired', onExpired);
       socket.off('order:closed', onClosed);
       socket.off('order:updated', onUpdated);
+      window.removeEventListener('online', handleReconnect);
     };
   }, [socket, preferredTariff]);
 
@@ -330,6 +364,12 @@ export default function App() {
   async function acceptOrder(orderId: string) {
     setError(null);
     try {
+      if (driverPos) {
+        await apiFetch('/api/driver/location', {
+          method: 'POST',
+          body: JSON.stringify({ lat: driverPos.lat, lng: driverPos.lng, heading: 0, accuracy: 10, speed: 0 }),
+        }).catch(() => {});
+      }
       const ord = await apiFetch(`/api/orders/${orderId}/accept`, { method: 'POST' });
       setActiveOrder(ord);
       setAvailableOrders((prev) => prev.filter((o) => o.id !== orderId));
@@ -519,10 +559,15 @@ export default function App() {
 
       <main className="flex-1 overflow-y-auto p-4 space-y-3">
         {error && (
-          <div className="p-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[13px] flex justify-between items-center">
+          <div className="p-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[13px] flex justify-between items-center gap-2">
             <span>{error}</span>
-            <button type="button" onClick={loadDriverState} className="font-semibold underline">
-              Qayta urinish
+            <button
+              type="button"
+              onClick={handleReconnect}
+              className="px-2.5 py-1 rounded-[8px] bg-[#DC3545] text-white text-[12px] font-medium flex items-center gap-1 shrink-0"
+            >
+              <MIcon name="refresh" className="text-[14px]" />
+              <span>Qayta urinish</span>
             </button>
           </div>
         )}
@@ -705,13 +750,13 @@ export default function App() {
           </>
         )}
 
-        {tab === 'wallet' && walletData && (
+        {tab === 'wallet' && (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-white rounded-[16px] p-4 space-y-1 shadow-xs">
                 <div className="text-[12px] text-[#444444]">Joriy balans</div>
                 <div className="text-[20px] font-semibold text-[#171717]">
-                  {formatSum(walletData.wallet?.balance || 0)}
+                  {formatSum(walletData?.wallet?.balance || 0)}
                 </div>
               </div>
               <div className="bg-white rounded-[16px] p-4 space-y-1 shadow-xs border-l-4 border-[#16A36A]">
@@ -724,17 +769,50 @@ export default function App() {
             <div className="bg-white rounded-[12px] p-3 text-[12px] text-[#444444]">
               Balans faqat administrator tomonidan to‘ldiriladi.
             </div>
-            {(walletData.transactions || []).map((tx: any) => (
-              <div
-                key={tx.id}
-                className="bg-white rounded-[12px] p-3.5 flex justify-between items-center text-[13px]"
-              >
-                <span className="text-[#171717]">{tx.description}</span>
-                <span className={tx.amount >= 0 ? 'text-[#16A36A] font-medium' : 'text-[#DC3545] font-medium'}>
-                  {formatSum(tx.amount)}
-                </span>
+            {completedOrders.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[#171717]">
+                  Bajarilgan buyurtmalar ({completedOrders.length})
+                </div>
+                {completedOrders.map((ord: any) => (
+                  <div
+                    key={ord.id}
+                    className="bg-white rounded-[12px] p-3.5 flex justify-between items-center gap-2 text-[13px] shadow-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#171717] truncate">
+                        {ord.pickup_address} → {ord.dropoff_address || 'Erkin yo‘nalish'}
+                      </div>
+                      <div className="text-[11px] text-[#444444]">
+                        {Number(ord.trip_distance_km || ord.estimated_distance_km || 0).toFixed(1)} km •{' '}
+                        {new Date(ord.trip_ended_at || ord.created_at).toLocaleString('uz-UZ')}
+                      </div>
+                    </div>
+                    <span className="text-[#16A36A] font-semibold shrink-0">
+                      {formatSum(ord.payment_amount ?? ord.trip_final_price ?? ord.estimated_price ?? 0)}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+            {(walletData?.transactions || []).length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[13px] font-semibold text-[#171717]">
+                  Hisob operatsiyalari
+                </div>
+                {(walletData?.transactions || []).map((tx: any) => (
+                  <div
+                    key={tx.id}
+                    className="bg-white rounded-[12px] p-3.5 flex justify-between items-center text-[13px]"
+                  >
+                    <span className="text-[#171717]">{tx.description}</span>
+                    <span className={tx.amount >= 0 ? 'text-[#16A36A] font-medium' : 'text-[#DC3545] font-medium'}>
+                      {formatSum(tx.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -795,24 +873,33 @@ export default function App() {
         )}
       </main>
 
-      <nav className="bg-white border-t border-black/5 grid grid-cols-3 text-[12px]">
+      <nav className="bg-white border-t border-black/5 grid grid-cols-3 text-[12px] py-1">
         {[
           { id: 'home', label: 'Buyurtmalar', icon: 'local_taxi' },
           { id: 'wallet', label: 'Balans', icon: 'account_balance_wallet' },
           { id: 'profile', label: 'Profil', icon: 'person' },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id as any)}
-            className={`py-2.5 flex flex-col items-center gap-0.5 ${
-              tab === item.id ? 'text-[#171717] font-semibold' : 'text-[#444444]'
-            }`}
-          >
-            <MIcon name={item.icon} className="text-[22px]" />
-            <span>{item.label}</span>
-          </button>
-        ))}
+        ].map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id as any)}
+              className={`py-1.5 flex flex-col items-center gap-0.5 ${
+                active ? 'text-[#171717] font-semibold' : 'text-[#444444]'
+              }`}
+            >
+              <span
+                className={`px-4 py-1 rounded-full transition ${
+                  active ? 'bg-[#FFC107]/25 text-[#171717]' : 'bg-transparent'
+                }`}
+              >
+                <MIcon name={item.icon} className="text-[20px]" />
+              </span>
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
       </nav>
     </div>
   );

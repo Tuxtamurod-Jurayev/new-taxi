@@ -195,6 +195,16 @@ export class OrdersService implements OnModuleDestroy {
       .get(orderId) as any;
 
     if (!order) throw new NotFoundException('Buyurtma topilmadi');
+    if (
+      order.driver_lat != null &&
+      order.driver_lng != null &&
+      Math.abs(order.driver_lat - 41.3111) < 0.0005 &&
+      Math.abs(order.driver_lng - 69.2797) < 0.0005 &&
+      estimateRoadDistanceKm(41.3111, 69.2797, order.pickup_lat, order.pickup_lng) > 50
+    ) {
+      order.driver_lat = null;
+      order.driver_lng = null;
+    }
     order.tariff_snapshot = JSON.parse(order.tariff_snapshot);
     if (order.selected_route_geometry) {
       try {

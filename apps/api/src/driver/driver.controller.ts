@@ -39,12 +39,13 @@ export class DriverController {
     const dailyRow = this.database.db
       .prepare(
         `SELECT COUNT(*) as today_trips,
-                COALESCE(SUM(COALESCE(p.amount, o.trip_final_price, 0)), 0) as today_earnings
+                COALESCE(SUM(COALESCE(p.amount, t.final_price, o.estimated_price, 0)), 0) as today_earnings
          FROM orders o
+         LEFT JOIN trips t ON t.order_id = o.id
          LEFT JOIN payments p ON p.order_id = o.id AND p.status = 'paid'
          WHERE o.driver_id = ?
            AND o.status = 'completed'
-           AND date(COALESCE(o.completed_at, o.created_at)) = date('now')`,
+           AND date(COALESCE(t.ended_at, o.updated_at, o.created_at)) = date('now')`,
       )
       .get(driver.id) as { today_trips: number; today_earnings: number } | undefined;
 
