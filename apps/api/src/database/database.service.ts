@@ -68,6 +68,9 @@ export class DatabaseService implements OnModuleInit {
     if (!driverNames.has('preferred_tariff')) {
       this.db.exec(`ALTER TABLE drivers ADD COLUMN preferred_tariff TEXT NOT NULL DEFAULT 'all'`);
     }
+    if (!driverNames.has('allowed_tariffs')) {
+      this.db.exec(`ALTER TABLE drivers ADD COLUMN allowed_tariffs TEXT NOT NULL DEFAULT '["tar_standard","tar_comfort"]'`);
+    }
 
     const tariffCols = this.db.prepare(`PRAGMA table_info(tariffs)`).all() as Array<{ name: string }>;
     const tariffNames = new Set(tariffCols.map((c) => c.name));
@@ -130,6 +133,14 @@ export class DatabaseService implements OnModuleInit {
       )
       .run();
 
+    // Ensure Biznes tariff exists in tariffs table
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO tariffs (id, name, zone, base_fare, included_km, per_km_rate, min_fare, free_wait_seconds, wait_rate_per_min, idle_wait_rate_per_min, cancel_fee, is_active)
+         VALUES ('tar_business', 'Biznes', 'Toshkent', 15000, 2, 5500, 15000, 60, 6000, 6000, 5000, 1)`,
+      )
+      .run();
+
     const dlCols = this.db.prepare(`PRAGMA table_info(driver_locations)`).all() as Array<{ name: string }>;
     const dlNames = new Set(dlCols.map((c) => c.name));
     if (!dlNames.has('speed')) {
@@ -187,6 +198,7 @@ export class DatabaseService implements OnModuleInit {
         license_number TEXT NOT NULL,
         service_type TEXT NOT NULL DEFAULT 'passenger',
         preferred_tariff TEXT NOT NULL DEFAULT 'all',
+        allowed_tariffs TEXT NOT NULL DEFAULT '["tar_standard","tar_comfort"]',
         verification_status TEXT NOT NULL DEFAULT 'pending',
         is_online INTEGER NOT NULL DEFAULT 0,
         is_busy INTEGER NOT NULL DEFAULT 0,
@@ -907,9 +919,10 @@ export class DatabaseService implements OnModuleInit {
     // 6. Tariffs (Standart: 2km=5000, +1400/km, wait 3000/min (50/s); Komfort: 2km=6000, +2400/km, wait 4500/min (75/s))
     this.db
       .prepare(
-        `INSERT INTO tariffs (id, name, zone, base_fare, included_km, per_km_rate, min_fare, free_wait_seconds, wait_rate_per_min, idle_wait_rate_per_min, cancel_fee, is_active)
+        `INSERT OR IGNORE INTO tariffs (id, name, zone, base_fare, included_km, per_km_rate, min_fare, free_wait_seconds, wait_rate_per_min, idle_wait_rate_per_min, cancel_fee, is_active)
          VALUES ('tar_standard', 'Standart', 'Toshkent', 7000, 2, 2900, 7000, 60, 3000, 3000, 0, 1),
-                ('tar_comfort', 'Komfort', 'Toshkent', 9500, 2, 3900, 9500, 60, 4500, 4500, 3000, 1)`,
+                ('tar_comfort', 'Komfort', 'Toshkent', 9500, 2, 3900, 9500, 60, 4500, 4500, 3000, 1),
+                ('tar_business', 'Biznes', 'Toshkent', 15000, 2, 5500, 15000, 60, 6000, 6000, 5000, 1)`,
       )
       .run();
 

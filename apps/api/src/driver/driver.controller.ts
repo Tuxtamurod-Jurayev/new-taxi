@@ -49,11 +49,20 @@ export class DriverController {
       )
       .get(driver.id) as { today_trips: number; today_earnings: number } | undefined;
 
+    let allowedTariffs: string[] = ['tar_standard', 'tar_comfort'];
+    try {
+      const parsed = JSON.parse(String(driver.allowed_tariffs || '["tar_standard","tar_comfort"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) allowedTariffs = parsed;
+    } catch {
+      // ignore
+    }
+
     return {
       ...driver,
       today_trips: Number(dailyRow?.today_trips || 0),
       today_earnings: Number(dailyRow?.today_earnings || 0),
       preferred_tariff: driver.preferred_tariff || 'all',
+      allowed_tariffs: allowedTariffs,
     };
   }
 
@@ -66,12 +75,24 @@ export class DriverController {
       .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
       .get(req.user.sub) as any;
     if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
-    const allowed = ['all', 'tar_standard', 'tar_comfort'];
-    const next = allowed.includes(body?.preferredTariff) ? body.preferredTariff : 'all';
+    let allowedTariffs: string[] = ['tar_standard', 'tar_comfort'];
+    try {
+      const parsed = JSON.parse(String(driver.allowed_tariffs || '["tar_standard","tar_comfort"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) allowedTariffs = parsed;
+    } catch {
+      // ignore
+    }
+    const requested = body?.preferredTariff;
+    const next =
+      requested === 'all'
+        ? 'all'
+        : allowedTariffs.includes(requested)
+          ? requested
+          : allowedTariffs[0];
     this.database.db
       .prepare(`UPDATE drivers SET preferred_tariff = ? WHERE id = ?`)
       .run(next, driver.id);
-    return { ok: true, preferred_tariff: next };
+    return { ok: true, preferred_tariff: next, allowed_tariffs: allowedTariffs };
   }
 
   @Post('online')

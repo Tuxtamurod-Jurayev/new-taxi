@@ -129,7 +129,7 @@ export class AdminController {
 
   @Get('drivers')
   getDrivers() {
-    return this.database.db
+    const rows = this.database.db
       .prepare(
         `SELECT d.*, u.first_name, u.last_name, u.phone, u.is_blocked,
                 v.brand, v.model, v.plate_number, v.color
@@ -138,7 +138,40 @@ export class AdminController {
          LEFT JOIN vehicles v ON v.driver_id = d.id
          ORDER BY d.created_at DESC`,
       )
-      .all();
+      .all() as any[];
+    return rows.map((r) => ({
+      ...r,
+      allowed_tariffs: this.parseAllowedTariffs(r.allowed_tariffs),
+    }));
+  }
+
+  private parseAllowedTariffs(raw: any): string[] {
+    if (Array.isArray(raw)) return raw;
+    try {
+      const parsed = JSON.parse(String(raw || '["tar_standard"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {
+      // ignore
+    }
+    return ['tar_standard'];
+  }
+
+  @Put('drivers/:id/tariffs')
+  updateDriverTariffs(
+    @Req() req: { user: JwtPayload },
+    @Param('id') id: string,
+    @Body() body: { allowedTariffs: string[] },
+  ) {
+    const valid = ['tar_standard', 'tar_comfort', 'tar_business'];
+    const filtered = (Array.isArray(body?.allowedTariffs) ? body.allowedTariffs : []).filter((t) =>
+      valid.includes(t),
+    );
+    const next = filtered.length > 0 ? filtered : ['tar_standard'];
+    this.database.db
+      .prepare(`UPDATE drivers SET allowed_tariffs = ? WHERE id = ?`)
+      .run(JSON.stringify(next), id);
+    this.logAction(req.user.sub, 'update_driver_tariffs', 'driver', id, { allowedTariffs: next });
+    return { ok: true, allowed_tariffs: next };
   }
 
   @Post('drivers/generate-credentials')
@@ -180,6 +213,7 @@ export class AdminController {
       initialBalance?: number;
       putOnline?: boolean;
       maxDevices?: number;
+      allowedTariffs?: string[];
     },
   ) {
     const phone = normalizePhone(body.phone);
@@ -255,11 +289,18 @@ export class AdminController {
     const driverId = uid('drv');
     const serviceType = body.serviceType === 'cargo' ? 'cargo' : 'passenger';
     const isOnline = body.putOnline ? 1 : 0;
+    const validTariffs = ['tar_standard', 'tar_comfort', 'tar_business'];
+    const pickedTariffs = (Array.isArray(body.allowedTariffs) ? body.allowedTariffs : []).filter((t) =>
+      validTariffs.includes(t),
+    );
+    const allowedTariffsJson = JSON.stringify(
+      pickedTariffs.length > 0 ? pickedTariffs : ['tar_standard'],
+    );
 
     this.database.db
       .prepare(
-        `INSERT INTO drivers (id, user_id, passport_number, license_number, service_type, verification_status, is_online, is_busy)
-         VALUES (?, ?, ?, ?, ?, 'approved', ?, 0)`,
+        `INSERT INTO drivers (id, user_id, passport_number, license_number, service_type, allowed_tariffs, verification_status, is_online, is_busy)
+         VALUES (?, ?, ?, ?, ?, ?, 'approved', ?, 0)`,
       )
       .run(
         driverId,
@@ -267,6 +308,7 @@ export class AdminController {
         body.passportNumber || 'AA0000000',
         body.licenseNumber || 'DL000000',
         serviceType,
+        allowedTariffsJson,
         isOnline,
       );
 
@@ -731,7 +773,7 @@ export class AdminController {
   getDriverAccounts() {
     return this.database.db
       .prepare(
-        `SELECT d.id as driver_id, u.first_name, u.last_name, u.phone, u.is_blocked,
+        `SELECT d.id as driver_id, d.allowed_tariffs, d.preferred_tariff, u.first_name, u.last_name, u.phone, u.is_blocked,
                 da.username, da.account_status, da.last_login_at, da.max_devices,
                 v.brand, v.model, v.color, v.plate_number,
                 COALESCE(w.balance, 0) as balance,
@@ -744,7 +786,8 @@ export class AdminController {
          LEFT JOIN driver_wallets w ON w.driver_id = d.id
          ORDER BY d.created_at DESC`,
       )
-      .all();
+      .all()
+      .map((r: any) => ({ ...r, allowed_tariffs: this.parseAllowedTariffs(r.allowed_tariffs) }));
   }
 
   @Post('driver-accounts/:driverId/reactivate')

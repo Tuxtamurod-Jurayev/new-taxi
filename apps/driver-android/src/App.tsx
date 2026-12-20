@@ -34,7 +34,7 @@ export default function App() {
   const [tab, setTab] = useState<'home' | 'wallet' | 'profile'>('home');
   const [isOnline, setIsOnline] = useState(false);
   const [driverStats, setDriverStats] = useState<any | null>(null);
-  const [preferredTariff, setPreferredTariff] = useState<'all' | 'tar_standard' | 'tar_comfort'>('all');
+  const [preferredTariff, setPreferredTariff] = useState<'all' | 'tar_standard' | 'tar_comfort' | 'tar_business'>('all');
   const [driverPos, setDriverPos] = useState<LatLng | null>(null);
   const [routeGeometry, setRouteGeometry] = useState<Array<[number, number]> | undefined>(undefined);
   const [walletData, setWalletData] = useState<any | null>(null);
@@ -831,33 +831,45 @@ export default function App() {
                   <MIcon name="sliders" className="text-[16px]" />
                   <span>Qabul qilinadigan tarif</span>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { id: 'all', label: 'Barchasi' },
-                    { id: 'tar_standard', label: 'Standart' },
-                    { id: 'tar_comfort', label: 'Komfort' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={async () => {
-                        const next = opt.id as 'all' | 'tar_standard' | 'tar_comfort';
-                        setPreferredTariff(next);
-                        await apiFetch('/api/driver/tariff', {
-                          method: 'PUT',
-                          body: JSON.stringify({ preferredTariff: next }),
-                        });
-                        loadDriverState();
-                      }}
-                      className={`py-2.5 px-2 rounded-[10px] text-[12px] font-medium transition ${
-                        preferredTariff === opt.id
-                          ? 'bg-[#FFC107] text-[#171717] ring-2 ring-[#FFC107]'
-                          : 'bg-[#F3F4F6] text-[#444444]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                    { id: 'all', label: 'Barchasi', img: null as string | null },
+                    { id: 'tar_standard', label: 'Standart', img: '/tariffs/standart-car.png' },
+                    { id: 'tar_comfort', label: 'Komfort', img: '/tariffs/komfort-car.png' },
+                    { id: 'tar_business', label: 'Biznes', img: '/tariffs/biznes-car.png' },
+                  ]
+                    .filter((opt) => {
+                      if (opt.id === 'all') return true;
+                      const allowed: string[] = Array.isArray(driverStats?.allowed_tariffs)
+                        ? driverStats.allowed_tariffs
+                        : ['tar_standard', 'tar_comfort'];
+                      return allowed.includes(opt.id);
+                    })
+                    .map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={async () => {
+                          const next = opt.id as 'all' | 'tar_standard' | 'tar_comfort' | 'tar_business';
+                          setPreferredTariff(next);
+                          await apiFetch('/api/driver/tariff', {
+                            method: 'PUT',
+                            body: JSON.stringify({ preferredTariff: next }),
+                          });
+                          loadDriverState();
+                        }}
+                        className={`py-2 px-2.5 rounded-[12px] text-[12px] font-medium transition border flex items-center justify-center gap-1.5 ${
+                          preferredTariff === opt.id
+                            ? 'bg-[#FFF8E1] text-[#0F172A] border-[#FFC107] ring-2 ring-[#FFC107]/70'
+                            : 'bg-white text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {opt.img && (
+                          <img src={opt.img} alt={opt.label} className="h-6 w-10 object-contain shrink-0" />
+                        )}
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
                 </div>
               </div>
               <button

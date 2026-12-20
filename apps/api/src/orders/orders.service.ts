@@ -498,7 +498,7 @@ export class OrdersService implements OnModuleDestroy {
 
     const candidates = db
       .prepare(
-        `SELECT d.id, d.user_id, d.rating, dl.lat, dl.lng, dl.updated_at as loc_updated_at
+        `SELECT d.id, d.user_id, d.rating, d.allowed_tariffs, dl.lat, dl.lng, dl.updated_at as loc_updated_at
          FROM drivers d
          JOIN users u ON u.id = d.user_id
          JOIN driver_locations dl ON dl.driver_id = d.id
@@ -514,6 +514,7 @@ export class OrdersService implements OnModuleDestroy {
       id: string;
       user_id: string;
       rating: number;
+      allowed_tariffs: string;
       lat: number;
       lng: number;
       loc_updated_at: string;
@@ -522,6 +523,7 @@ export class OrdersService implements OnModuleDestroy {
     const freshnessMs = Math.max(30, Number(settings.gps_freshness_sec || 120)) * 1000;
     const nowMs = Date.now();
     const eligible = candidates
+      .filter((c) => this.driverAllowsTariff(c.allowed_tariffs, order.tariff_id))
       .filter((c) => !this.finance || this.finance.canDriverAcceptOrders(c.id).allowed)
       .map((c) => {
         const roadKm = estimateRoadDistanceKm(
@@ -639,7 +641,24 @@ export class OrdersService implements OnModuleDestroy {
       )
       .all(driver.id, prefTariff, prefTariff) as any[];
 
-    return rows.map((r) => ({ ...r, tariff_snapshot: JSON.parse(r.tariff_snapshot) }));
+    return rows
+      .filter((r) => this.driverAllowsTariff(driver.allowed_tariffs, r.tariff_id))
+      .map((r) => ({ ...r, tariff_snapshot: JSON.parse(r.tariff_snapshot) }));
+  }
+
+  private driverAllowsTariff(rawAllowed: any, tariffId: string): boolean {
+    if (!tariffId) return true;
+    try {
+      const parsed = Array.isArray(rawAllowed)
+        ? rawAllowed
+        : JSON.parse(String(rawAllowed || '["tar_standard","tar_comfort"]'));
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed.includes(tariffId);
+      }
+    } catch {
+      // ignore
+    }
+    return tariffId === 'tar_standard' || tariffId === 'tar_comfort';
   }
 
   getMyOrders(userId: string, role: 'customer' | 'driver') {

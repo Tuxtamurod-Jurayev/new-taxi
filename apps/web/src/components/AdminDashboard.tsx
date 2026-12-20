@@ -1,24 +1,41 @@
 import { useEffect, useState } from 'react';
 import {
-  Car,
-  Check,
-  ClipboardList,
-  Download,
-  FileText,
-  LayoutDashboard,
-  Package,
-  Settings as SettingsIcon,
-  ShieldAlert,
-  Sliders,
-  Users,
-  Wallet,
-  X,
-} from 'lucide-react';
+  RiBarChartBoxFill,
+  RiCarFill,
+  RiCheckboxCircleFill,
+  RiCloseLine,
+  RiDashboardFill,
+  RiDownload2Fill,
+  RiEqualizerFill,
+  RiFileList3Fill,
+  RiGroupFill,
+  RiSettings4Fill,
+  RiShieldStarFill,
+  RiTruckFill,
+  RiWallet3Fill,
+} from 'react-icons/ri';
 import { Socket } from 'socket.io-client';
 import { apiFetch, formatSum, getToken } from '../lib/api';
 import { AdminFinancePanel } from './AdminFinancePanel';
 import { AdminVehicleCatalogPanel } from './AdminVehicleCatalogPanel';
 import { TaxiMap } from './TaxiMap';
+
+const TARIFF_OPTIONS = [
+  { id: 'tar_standard', label: 'Standart', img: '/tariffs/standart-car.png' },
+  { id: 'tar_comfort', label: 'Komfort', img: '/tariffs/komfort-car.png' },
+  { id: 'tar_business', label: 'Biznes', img: '/tariffs/biznes-car.png' },
+];
+
+function getDefaultTariffsForModel(modelName: string): string[] {
+  const n = (modelName || '').toLowerCase();
+  if (/malibu|tahoe|traverse|suburban|camry|e-class|s-class|5 series|l9|exee|bmw|mercedes/.test(n)) {
+    return ['tar_standard', 'tar_comfort', 'tar_business'];
+  }
+  if (/gentra|lacetti|k5|elantra|tracker|captiva|equinox|chazor|monza|sonata|onix|tucson|sportage/.test(n)) {
+    return ['tar_standard', 'tar_comfort'];
+  }
+  return ['tar_standard'];
+}
 
 interface AdminDashboardProps {
   socket: Socket | null;
@@ -71,6 +88,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
     plateNumber: '',
     initialBalance: 20000,
     putOnline: true,
+    allowedTariffs: ['tar_standard'] as string[],
   });
   const [catalogBrands, setCatalogBrands] = useState<any[]>([]);
   const [catalogModels, setCatalogModels] = useState<any[]>([]);
@@ -233,16 +251,16 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
   const kpis = dashboard?.kpis;
 
   const navItems = [
-    { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: LayoutDashboard },
-    { id: 'finance', label: 'Moliya & Komissiya', icon: Wallet },
-    { id: 'drivers', label: 'Haydovchilar', icon: Users },
-    { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: ShieldAlert },
-    { id: 'orders', label: 'Buyurtmalar', icon: FileText },
-    { id: 'tariffs', label: 'Tariflar', icon: Sliders },
-    { id: 'catalog', label: 'Avtomobillar', icon: Car },
-    { id: 'cargo', label: 'Yuk xizmati', icon: Package },
-    { id: 'settings', label: 'Sozlamalar', icon: SettingsIcon },
-    { id: 'reports', label: 'Hisobotlar & Audit', icon: ClipboardList },
+    { id: 'overview', label: 'Umumiy & Jonli Xarita', icon: RiDashboardFill },
+    { id: 'finance', label: 'Moliya & Komissiya', icon: RiWallet3Fill },
+    { id: 'drivers', label: 'Haydovchilar', icon: RiGroupFill },
+    { id: 'customers', label: 'Mijozlar & Shikoyatlar', icon: RiShieldStarFill },
+    { id: 'orders', label: 'Buyurtmalar', icon: RiFileList3Fill },
+    { id: 'tariffs', label: 'Tariflar', icon: RiEqualizerFill },
+    { id: 'catalog', label: 'Avtomobillar', icon: RiCarFill },
+    { id: 'cargo', label: 'Yuk xizmati', icon: RiTruckFill },
+    { id: 'settings', label: 'Sozlamalar', icon: RiSettings4Fill },
+    { id: 'reports', label: 'Hisobotlar & Audit', icon: RiBarChartBoxFill },
   ];
 
   return (
@@ -482,9 +500,10 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                     ...newDriver,
                     modelId,
                     trimId: mod?.trims?.[0]?.id || '',
+                    allowedTariffs: getDefaultTariffsForModel(mod?.name || ''),
                   });
                 }}
-                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
+                className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-300 text-slate-900"
               >
                 {catalogModels.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -562,16 +581,54 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                 className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200"
               />
             </div>
-            <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 cursor-pointer text-slate-700">
+            <div className="pt-2 border-t border-slate-200 space-y-2">
+              <div className="text-xs font-medium text-slate-900">
+                Ruxsat etilgan tariflar (modelga qarab avtomatik ochiladi, o‘zgartirish mumkin):
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {TARIFF_OPTIONS.map((t) => {
+                  const checked = newDriver.allowedTariffs.includes(t.id);
+                  return (
+                    <label
+                      key={t.id}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-[12px] border cursor-pointer transition ${
+                        checked
+                          ? 'bg-amber-50 border-amber-500 text-slate-900'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          const next = e.target.checked
+                            ? Array.from(new Set([...newDriver.allowedTariffs, t.id]))
+                            : newDriver.allowedTariffs.filter((x) => x !== t.id);
+                          setNewDriver({
+                            ...newDriver,
+                            allowedTariffs: next.length > 0 ? next : ['tar_standard'],
+                          });
+                        }}
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      <img src={t.img} alt={t.label} className="h-8 w-14 object-contain shrink-0" />
+                      <span className="font-medium text-xs">{t.label}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <label className="flex items-center gap-2 cursor-pointer text-slate-800">
                 <input
                   type="checkbox"
                   checked={newDriver.putOnline}
                   onChange={(e) => setNewDriver({ ...newDriver, putOnline: e.target.checked })}
+                  className="h-4 w-4 accent-green-600"
                 />
                 Darhol linyaga chiqarish (Onlayn)
               </label>
-              <button className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium cursor-pointer">
+              <button className="px-5 py-2.5 rounded-[10px] bg-amber-400 hover:bg-amber-500 text-slate-950 font-medium cursor-pointer transition">
                 Haydovchini qo‘shish
               </button>
             </div>
@@ -604,7 +661,45 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                       </td>
                       <td className="p-2.5 font-mono">{acc.username || '—'}</td>
                       <td className="p-2.5">
-                        {acc.brand} {acc.model} • {acc.color} ({acc.plate_number})
+                        <div>
+                          {acc.brand} {acc.model} • {acc.color} ({acc.plate_number})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          {TARIFF_OPTIONS.map((t) => {
+                            const cur: string[] = Array.isArray(acc.allowed_tariffs)
+                              ? acc.allowed_tariffs
+                              : ['tar_standard'];
+                            const on = cur.includes(t.id);
+                            return (
+                              <label
+                                key={t.id}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer ${
+                                  on
+                                    ? 'bg-amber-50 border-amber-500 text-slate-900'
+                                    : 'bg-slate-50 border-slate-200 text-slate-400'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  onChange={async (e) => {
+                                    const next = e.target.checked
+                                      ? Array.from(new Set([...cur, t.id]))
+                                      : cur.filter((x) => x !== t.id);
+                                    if (next.length === 0) return;
+                                    await apiFetch(`/api/admin/drivers/${acc.driver_id}/tariffs`, {
+                                      method: 'PUT',
+                                      body: JSON.stringify({ allowedTariffs: next }),
+                                    });
+                                    loadAll();
+                                  }}
+                                  className="h-3 w-3 accent-amber-500"
+                                />
+                                {t.label}
+                              </label>
+                            );
+                          })}
+                        </div>
                       </td>
                       <td className="p-2.5">
                         <span
@@ -740,7 +835,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                           onClick={() => verifyDriver(d.id, 'approved')}
                           className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-medium flex items-center gap-1 cursor-pointer transition"
                         >
-                          <Check className="h-3.5 w-3.5" /> Tasdiqlash
+                          <RiCheckboxCircleFill className="h-3.5 w-3.5" /> Tasdiqlash
                         </button>
                       )}
                       {d.verification_status !== 'blocked' && (
@@ -748,7 +843,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
                           onClick={() => verifyDriver(d.id, 'blocked')}
                           className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium flex items-center gap-1 cursor-pointer transition"
                         >
-                          <X className="h-3.5 w-3.5" /> Bloklash
+                          <RiCloseLine className="h-3.5 w-3.5" /> Bloklash
                         </button>
                       )}
                     </td>
@@ -1166,7 +1261,7 @@ export function AdminDashboard({ socket }: AdminDashboardProps) {
               onClick={downloadCsv}
               className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-medium text-xs flex items-center gap-2 cursor-pointer transition shadow-xs"
             >
-              <Download className="h-4 w-4" /> Excel / CSV yuklab olish
+              <RiDownload2Fill className="h-4 w-4" /> Excel / CSV yuklab olish
             </button>
           </div>
 

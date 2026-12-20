@@ -877,51 +877,79 @@ export default function App() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              {tariffs.map((tar) => {
-                const selected = selectedTariff === tar.id;
-                const isComfort = tar.id === 'tar_comfort' || /komfort/i.test(String(tar.name || ''));
-                return (
-                  <button
-                    key={tar.id}
-                    type="button"
-                    onClick={() => setSelectedTariff(tar.id)}
-                    className={`p-3 rounded-[16px] text-left transition ${
-                      selected
-                        ? 'bg-[#FFC107]/15 ring-2 ring-[#FFC107]'
-                        : 'bg-[#F3F4F6]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[14px] font-medium text-[#171717]">{tar.name}</span>
-                      {isComfort ? (
-                        <span className="h-8 w-8 rounded-[10px] bg-[#171717] text-[#FFC107] flex items-center justify-center shadow-xs">
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                            <path d="M5 11l1.6-4.4A2 2 0 018.5 5.3h7a2 2 0 011.9 1.3L19 11M4 11h16a1 1 0 011 1v4.5a1 1 0 01-1 1h-1v1a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-1H4a1 1 0 01-1-1V12a1 1 0 011-1z" stroke="#FFC107" strokeWidth="1.7" strokeLinejoin="round"/>
-                            <circle cx="7.5" cy="14" r="1" fill="#FFC107"/>
-                            <circle cx="16.5" cy="14" r="1" fill="#FFC107"/>
-                            <path d="M10 3h4" stroke="#FFC107" strokeWidth="1.7" strokeLinecap="round"/>
-                          </svg>
-                        </span>
+            <div className="grid grid-cols-3 gap-2">
+              {(() => {
+                const baseList = [
+                  tariffs.find((t) => t.id === 'tar_standard') || {
+                    id: 'tar_standard',
+                    name: 'Standart',
+                    base_fare: 7000,
+                  },
+                  tariffs.find((t) => t.id === 'tar_comfort') || {
+                    id: 'tar_comfort',
+                    name: 'Komfort',
+                    base_fare: 9500,
+                  },
+                  tariffs.find((t) => t.id === 'tar_business') || {
+                    id: 'tar_business',
+                    name: 'Biznes',
+                    base_fare: 15000,
+                  },
+                ];
+                return baseList.map((tar) => {
+                  const selected = selectedTariff === tar.id;
+                  const isBusiness = tar.id === 'tar_business';
+                  const isComfort = tar.id === 'tar_comfort';
+                  const imgSrc = isBusiness
+                    ? '/tariffs/biznes-car.png'
+                    : isComfort
+                      ? '/tariffs/komfort-car.png'
+                      : '/tariffs/standart-car.png';
+                  return (
+                    <button
+                      key={tar.id}
+                      type="button"
+                      onClick={() => setSelectedTariff(tar.id)}
+                      className={`px-2 py-2 rounded-[14px] text-center transition border ${
+                        selected
+                          ? isBusiness
+                            ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-slate-900/20'
+                            : 'bg-[#FFF8E1] border-[#FFC107] ring-2 ring-[#FFC107]/70 text-[#0F172A]'
+                          : 'bg-white border-slate-200 text-[#0F172A]'
+                      }`}
+                    >
+                      <div className="h-10 flex items-center justify-center mb-1">
+                        <img
+                          src={imgSrc}
+                          alt={tar.name}
+                          className={`h-10 w-auto max-w-full object-contain ${isBusiness ? 'opacity-65' : ''}`}
+                        />
+                      </div>
+                      <div className={`text-[12px] font-medium leading-tight ${selected && isBusiness ? 'text-white' : 'text-[#0F172A]'}`}>
+                        {tar.name}
+                      </div>
+                      {isBusiness ? (
+                        <div className={`text-[10px] font-medium mt-0.5 leading-tight ${selected ? 'text-amber-400' : 'text-[#DC2626]'}`}>
+                          Mavjud emas
+                        </div>
                       ) : (
-                        <span className="h-8 w-8 rounded-[10px] bg-white border border-black/10 text-[#171717] flex items-center justify-center">
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                            <path d="M5 12l1.5-4.2A2 2 0 018.4 6.5h7.2a2 2 0 011.9 1.3L19 12M4 12h16a1 1 0 011 1v4a1 1 0 01-1 1h-1v1a1 1 0 01-1 1h-1a1 1 0 01-1-1v-1H8v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-1H4a1 1 0 01-1-1v-4a1 1 0 011-1z" stroke="#171717" strokeWidth="1.7" strokeLinejoin="round"/>
-                            <circle cx="7.5" cy="15" r="1" fill="#171717"/>
-                            <circle cx="16.5" cy="15" r="1" fill="#171717"/>
-                          </svg>
-                        </span>
+                        <div className="text-[12px] font-semibold text-[#0F172A] mt-0.5 leading-tight tabular-nums">
+                          {formatSum(
+                            !openTrip && estimate && selected ? estimate.estimatedPrice : tar.base_fare,
+                          )}
+                        </div>
                       )}
-                    </div>
-                    <div className="text-[16px] font-semibold text-[#171717] mt-1.5">
-                      {formatSum(
-                        !openTrip && estimate && selected ? estimate.estimatedPrice : tar.base_fare,
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                });
+              })()}
             </div>
+
+            {selectedTariff === 'tar_business' && (
+              <div className="px-3 py-2 rounded-[12px] bg-[#DC2626]/10 border border-[#DC2626]/25 text-[#B91C1C] text-[12px] font-medium text-center">
+                Hozirda Biznes tarifi mavjud emas
+              </div>
+            )}
 
             {unpaidDebt > 0 && (
               <div className="p-3 rounded-[16px] bg-[#DC3545]/10 space-y-2 text-[13px]">
@@ -941,11 +969,11 @@ export default function App() {
 
             <button
               type="button"
-              disabled={busy || !pickup || (!openTrip && !dropoff) || unpaidDebt > 0}
+              disabled={busy || !pickup || (!openTrip && !dropoff) || unpaidDebt > 0 || selectedTariff === 'tar_business'}
               onClick={handleCreateOrder}
-              className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px] disabled:opacity-50"
+              className="w-full py-3.5 rounded-[12px] bg-[#FFC107] hover:bg-[#F59E0B] text-[#0F172A] font-semibold text-[15px] disabled:opacity-50 shadow-xs transition"
             >
-              TAKSI CHAQIRISH
+              {selectedTariff === 'tar_business' ? 'BIZNES HOZIRDA MAVJUD EMAS' : 'TAKSI CHAQIRISH'}
             </button>
           </>
         ) : (
