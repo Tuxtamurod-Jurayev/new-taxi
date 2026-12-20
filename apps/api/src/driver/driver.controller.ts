@@ -36,7 +36,41 @@ export class DriverController {
       .get(req.user.sub) as any;
 
     if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
-    return driver;
+    const dailyRow = this.database.db
+      .prepare(
+        `SELECT COUNT(*) as today_trips,
+                COALESCE(SUM(COALESCE(p.amount, o.trip_final_price, 0)), 0) as today_earnings
+         FROM orders o
+         LEFT JOIN payments p ON p.order_id = o.id AND p.status = 'paid'
+         WHERE o.driver_id = ?
+           AND o.status = 'completed'
+           AND date(COALESCE(o.completed_at, o.created_at)) = date('now')`,
+      )
+      .get(driver.id) as { today_trips: number; today_earnings: number } | undefined;
+
+    return {
+      ...driver,
+      today_trips: Number(dailyRow?.today_trips || 0),
+      today_earnings: Number(dailyRow?.today_earnings || 0),
+      preferred_tariff: driver.preferred_tariff || 'all',
+    };
+  }
+
+  @Put('tariff')
+  setPreferredTariff(
+    @Req() req: { user: JwtPayload },
+    @Body() body: { preferredTariff: string },
+  ) {
+    const driver = this.database.db
+      .prepare(`SELECT * FROM drivers WHERE user_id = ?`)
+      .get(req.user.sub) as any;
+    if (!driver) throw new ForbiddenException('Haydovchi profili topilmadi');
+    const allowed = ['all', 'tar_standard', 'tar_comfort'];
+    const next = allowed.includes(body?.preferredTariff) ? body.preferredTariff : 'all';
+    this.database.db
+      .prepare(`UPDATE drivers SET preferred_tariff = ? WHERE id = ?`)
+      .run(next, driver.id);
+    return { ok: true, preferred_tariff: next };
   }
 
   @Post('online')

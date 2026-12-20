@@ -65,6 +65,9 @@ export class DatabaseService implements OnModuleInit {
     if (!driverNames.has('service_type')) {
       this.db.exec(`ALTER TABLE drivers ADD COLUMN service_type TEXT NOT NULL DEFAULT 'passenger'`);
     }
+    if (!driverNames.has('preferred_tariff')) {
+      this.db.exec(`ALTER TABLE drivers ADD COLUMN preferred_tariff TEXT NOT NULL DEFAULT 'all'`);
+    }
 
     const tariffCols = this.db.prepare(`PRAGMA table_info(tariffs)`).all() as Array<{ name: string }>;
     const tariffNames = new Set(tariffCols.map((c) => c.name));
@@ -183,6 +186,7 @@ export class DatabaseService implements OnModuleInit {
         passport_number TEXT NOT NULL,
         license_number TEXT NOT NULL,
         service_type TEXT NOT NULL DEFAULT 'passenger',
+        preferred_tariff TEXT NOT NULL DEFAULT 'all',
         verification_status TEXT NOT NULL DEFAULT 'pending',
         is_online INTEGER NOT NULL DEFAULT 0,
         is_busy INTEGER NOT NULL DEFAULT 0,

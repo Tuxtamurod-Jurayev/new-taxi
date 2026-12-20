@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import {
   apiFetch,
@@ -11,10 +11,7 @@ import {
 } from './lib/api';
 import { MapDriver, TaxiMap } from './components/TaxiMap';
 import { BrandIntroScreen } from './components/BrandIntroScreen';
-
-function MIcon({ name, className = '' }: { name: string; className?: string }) {
-  return <span className={`material-symbols-rounded ${className}`}>{name}</span>;
-}
+import { MIcon } from './components/MIcon';
 
 interface Place {
   address: string;
@@ -24,6 +21,41 @@ interface Place {
 
 const RECENT_KEY = 'yagona_recent_places';
 const FAV_KEY = 'yagona_fav_places';
+const PHONE_KEY = 'yagona_customer_phone';
+
+function speakUz(text: string) {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.setValueAtTime(880, now + 0.14);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.46);
+    }
+  } catch {
+    // ignore audio errors
+  }
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.lang = 'uz-UZ';
+      utt.rate = 0.95;
+      window.speechSynthesis.speak(utt);
+    }
+  } catch {
+    // ignore tts errors
+  }
+}
 
 export default function App() {
   const [splashReady, setSplashReady] = useState(false);
@@ -70,6 +102,12 @@ export default function App() {
 
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
   const [liveDriverPos, setLiveDriverPos] = useState<{ lat: number; lng: number } | null>(null);
+  const [approachRoute, setApproachRoute] = useState<Array<[number, number]> | undefined>(undefined);
+  const [customerPhone, setCustomerPhone] = useState<string>(() => localStorage.getItem(PHONE_KEY) || '');
+  const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phoneInput, setPhoneInput] = useState<string>(() => localStorage.getItem(PHONE_KEY) || '+998');
+  const [arrivalBanner, setArrivalBanner] = useState<string | null>(null);
+  const announcedRef = useRef<{ orderId?: string; arrived?: boolean; completed?: boolean }>({});
   const [liveMeter, setLiveMeter] = useState<{
     distanceKm: number;
     currentPrice: number;
@@ -310,7 +348,59 @@ export default function App() {
     localStorage.setItem(FAV_KEY, JSON.stringify(next));
   }
 
-  async function handleCreateOrder() {
+  // Announce driver arrival and trip completion with voice + banner
+  useEffect(() => {
+    if (!activeOrder?.id) {
+      setArrivalBanner(null);
+      return;
+    }
+    if (announcedRef.current.orderId !== activeOrder.id) {
+      announcedRef.current = { orderId: activeOrder.id };
+      setArrivalBanner(null);
+    }
+    if (['arrived', 'waiting'].includes(activeOrder.status) && !announcedRef.current.arrived) {
+      announcedRef.current.arrived = true;
+      setArrivalBanner('Haydovchi yetib keldi! Avtomobil sizni kutmoqda.');
+      speakUz('Haydovchi yetib keldi');
+    }
+    if (activeOrder.status === 'completed' && !announcedRef.current.completed) {
+      announcedRef.current.completed = true;
+      setArrivalBanner(null);
+      speakUz('Manzilga yetib keldingiz');
+    }
+  }, [activeOrder?.id, activeOrder?.status]);
+
+  // Fetch road approach route from driver's live position to customer pickup
+  useEffect(() => {
+    if (
+      !activeOrder ||
+      !['accepted', 'arriving'].includes(activeOrder.status) ||
+      !liveDriverPos ||
+      !pickup
+    ) {
+      setApproachRoute(undefined);
+      return;
+    }
+    apiFetch('/api/public/estimate', {
+      method: 'POST',
+      body: JSON.stringify({
+        pickupLat: liveDriverPos.lat,
+        pickupLng: liveDriverPos.lng,
+        dropoffLat: pickup.lat,
+        dropoffLng: pickup.lng,
+        tariffId: activeOrder.tariff_id || 'tar_standard',
+      }),
+    })
+      .then((res) => {
+        const geom = res?.routes?.[0]?.geometry;
+        if (Array.isArray(geom) && geom.length > 1) {
+          setApproachRoute(geom);
+        }
+      })
+      .catch(() => {});
+  }, [activeOrder?.id, activeOrder?.status, liveDriverPos?.lat, liveDriverPos?.lng, pickup?.lat, pickup?.lng]);
+
+  async function submitOrderWithPhone(phoneToUse: string) {
     if (!pickup) return;
     setBusy(true);
     setError(null);
@@ -327,6 +417,7 @@ export default function App() {
           tariffId: selectedTariff,
           destinationType: openTrip ? 'open_trip' : 'standard',
           paymentMethod: 'cash',
+          customerPhone: phoneToUse,
         }),
       });
       setActiveOrder(ord);
@@ -335,6 +426,16 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function handleCreateOrder() {
+    if (!pickup) return;
+    if (!customerPhone || customerPhone.replace(/\D/g, '').length < 9) {
+      setPhoneInput(customerPhone || '+998');
+      setPhoneModalOpen(true);
+      return;
+    }
+    await submitOrderWithPhone(customerPhone);
   }
 
   async function handleCancelOrder() {
@@ -449,6 +550,7 @@ export default function App() {
           showApproachLine={Boolean(
             activeOrder && ['accepted', 'arriving'].includes(activeOrder.status),
           )}
+          approachRoute={approachRoute}
           routes={estimate?.routes || []}
           nearbyDrivers={activeOrder ? [] : nearbyDrivers}
           onMapClick={(lat, lng) => {
@@ -809,6 +911,12 @@ export default function App() {
           </>
         ) : (
           <div className="space-y-3">
+            {arrivalBanner && (
+              <div className="p-3 rounded-[14px] bg-[#16A36A] text-white text-[14px] font-medium flex items-center gap-2 shadow-xs">
+                <MIcon name="check_circle" className="text-[18px]" />
+                <span>{arrivalBanner}</span>
+              </div>
+            )}
             <div className="p-4 rounded-[16px] bg-[#F3F4F6] space-y-2">
               <div className="text-[12px] text-[#444444]">Buyurtma #{activeOrder.id.slice(-6)}</div>
               <div className="text-[18px] font-semibold text-[#171717]">
@@ -893,6 +1001,52 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* First-time Phone Number Modal */}
+      {phoneModalOpen && (
+        <div className="fixed inset-0 bg-black/50 z-[800] flex items-center justify-center p-5">
+          <div className="max-w-sm w-full bg-white rounded-[20px] p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="text-[17px] font-semibold text-[#171717]">Telefon raqamingiz</div>
+              <button
+                type="button"
+                onClick={() => setPhoneModalOpen(false)}
+                className="p-1 text-[#444444]"
+              >
+                <MIcon name="close" className="text-[20px]" />
+              </button>
+            </div>
+            <p className="text-[13px] text-[#444444]">
+              Haydovchi siz bilan bog‘lanishi uchun ishlayotgan telefon raqamingizni kiriting:
+            </p>
+            <input
+              type="tel"
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
+              placeholder="+998 90 123 45 67"
+              className="w-full px-3.5 py-3 rounded-[12px] bg-[#F3F4F6] text-[15px] text-[#171717] outline-none"
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const cleaned = phoneInput.trim().replace(/[^\d+]/g, '');
+                if (cleaned.replace(/\D/g, '').length < 9) {
+                  setError('To‘g‘ri telefon raqamini kiriting (masalan: +998901234567)');
+                  return;
+                }
+                localStorage.setItem(PHONE_KEY, cleaned);
+                setCustomerPhone(cleaned);
+                setPhoneModalOpen(false);
+                await submitOrderWithPhone(cleaned);
+              }}
+              className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px]"
+            >
+              Tasdiqlash va taksi chaqirish
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

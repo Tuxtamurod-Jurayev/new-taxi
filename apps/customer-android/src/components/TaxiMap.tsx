@@ -19,6 +19,7 @@ interface TaxiMapProps {
   dropoff?: { lat: number; lng: number; label?: string } | null;
   activeDriver?: { lat: number; lng: number; label?: string } | null;
   showApproachLine?: boolean;
+  approachRoute?: Array<[number, number]>;
   routes?: Array<{
     index: number;
     routeType: string;
@@ -73,6 +74,7 @@ export function TaxiMap({
   dropoff,
   activeDriver,
   showApproachLine = false,
+  approachRoute,
   routes = [],
   selectedRouteIndex = 0,
   nearbyDrivers = [],
@@ -206,13 +208,21 @@ export function TaxiMap({
       bounds.push([activeDriver.lat, activeDriver.lng]);
 
       if (showApproachLine && pickup) {
-        L.polyline(
-          [
-            [activeDriver.lat, activeDriver.lng],
-            [pickup.lat, pickup.lng],
-          ],
-          { color: '#2563eb', weight: 4, dashArray: '6 6', opacity: 0.9 },
-        ).addTo(group);
+        if (approachRoute && approachRoute.length > 1) {
+          L.polyline(approachRoute, {
+            color: '#2563eb',
+            weight: 5,
+            opacity: 0.92,
+          }).addTo(group);
+        } else {
+          L.polyline(
+            [
+              [activeDriver.lat, activeDriver.lng],
+              [pickup.lat, pickup.lng],
+            ],
+            { color: '#2563eb', weight: 4, dashArray: '6 6', opacity: 0.9 },
+          ).addTo(group);
+        }
       }
     } else if (activeMarkerRef.current) {
       activeMarkerRef.current.remove();
@@ -233,7 +243,7 @@ export function TaxiMap({
     } else if (bounds.length === 1) {
       map.setView(bounds[0], 14, { animate: true });
     }
-  }, [pickup, dropoff, activeDriver, showApproachLine, routes, selectedRouteIndex, nearbyDrivers]);
+  }, [pickup, dropoff, activeDriver, showApproachLine, approachRoute, routes, selectedRouteIndex, nearbyDrivers]);
 
   return <div ref={containerRef} className={className} />;
 }

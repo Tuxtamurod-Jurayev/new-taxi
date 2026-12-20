@@ -11,10 +11,8 @@ import {
   setSessionTokens,
 } from './lib/api';
 import { BrandIntroScreen } from './components/BrandIntroScreen';
-
-function MIcon({ name, className = '' }: { name: string; className?: string }) {
-  return <span className={`material-symbols-rounded ${className}`}>{name}</span>;
-}
+import { DriverMap, LatLng } from './components/DriverMap';
+import { MIcon } from './components/MIcon';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -35,6 +33,10 @@ export default function App() {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [tab, setTab] = useState<'home' | 'wallet' | 'profile'>('home');
   const [isOnline, setIsOnline] = useState(false);
+  const [driverStats, setDriverStats] = useState<any | null>(null);
+  const [preferredTariff, setPreferredTariff] = useState<'all' | 'tar_standard' | 'tar_comfort'>('all');
+  const [driverPos, setDriverPos] = useState<LatLng | null>(null);
+  const [routeGeometry, setRouteGeometry] = useState<Array<[number, number]> | undefined>(undefined);
   const [walletData, setWalletData] = useState<any | null>(null);
   const [availableOrders, setAvailableOrders] = useState<any[]>([]);
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
@@ -95,6 +97,10 @@ export default function App() {
         apiFetch('/api/orders/my'),
       ]);
       setIsOnline(Boolean(drvStats?.is_online));
+      setDriverStats(drvStats);
+      if (drvStats?.preferred_tariff) {
+        setPreferredTariff(drvStats.preferred_tariff);
+      }
       setWalletData(wal);
       setAvailableOrders(avail);
       const cur = myOrds.find((o: any) => !['completed', 'cancelled'].includes(o.status));
@@ -122,6 +128,7 @@ export default function App() {
       const accuracy = Math.round(pos.coords.accuracy || 10);
       const heading = Math.round(pos.coords.heading || 0);
       const speed = Number(pos.coords.speed || 0);
+      setDriverPos({ lat, lng });
 
       apiFetch('/api/driver/location', {
         method: 'POST',
@@ -174,6 +181,9 @@ export default function App() {
   useEffect(() => {
     if (!socket) return;
     const onNewOrder = (ord: any) => {
+      if (preferredTariff !== 'all' && ord.tariff_id && ord.tariff_id !== preferredTariff) {
+        return;
+      }
       setAvailableOrders((prev) =>
         prev.some((x) => x.id === ord.id) ? prev : [ord, ...prev],
       );
@@ -198,7 +208,51 @@ export default function App() {
       socket.off('order:closed', onClosed);
       socket.off('order:updated', onUpdated);
     };
-  }, [socket]);
+  }, [socket, preferredTariff]);
+
+  // Fetch road route for active order: driver -> pickup (before trip) or -> dropoff (during trip)
+  useEffect(() => {
+    if (!activeOrder || ['completed', 'cancelled'].includes(activeOrder.status)) {
+      setRouteGeometry(undefined);
+      return;
+    }
+    const isToDropoff = activeOrder.status === 'in_progress';
+    const targetLat = isToDropoff ? activeOrder.dropoff_lat : activeOrder.pickup_lat;
+    const targetLng = isToDropoff ? activeOrder.dropoff_lng : activeOrder.pickup_lng;
+    const originLat = driverPos?.lat ?? (isToDropoff ? activeOrder.pickup_lat : activeOrder.pickup_lat);
+    const originLng = driverPos?.lng ?? (isToDropoff ? activeOrder.pickup_lng : activeOrder.pickup_lng);
+    if (!originLat || !originLng || !targetLat || !targetLng) {
+      setRouteGeometry(undefined);
+      return;
+    }
+    apiFetch('/api/public/estimate', {
+      method: 'POST',
+      body: JSON.stringify({
+        pickupLat: originLat,
+        pickupLng: originLng,
+        dropoffLat: targetLat,
+        dropoffLng: targetLng,
+        tariffId: activeOrder.tariff_id || 'tar_standard',
+      }),
+    })
+      .then((res) => {
+        const geom = res?.routes?.[0]?.geometry;
+        if (Array.isArray(geom) && geom.length > 1) {
+          setRouteGeometry(geom);
+        } else {
+          setRouteGeometry(undefined);
+        }
+      })
+      .catch(() => setRouteGeometry(undefined));
+  }, [
+    activeOrder?.id,
+    activeOrder?.status,
+    activeOrder?.pickup_lat,
+    activeOrder?.pickup_lng,
+    activeOrder?.dropoff_lat,
+    activeOrder?.dropoff_lng,
+    Boolean(driverPos),
+  ]);
 
   useEffect(() => {
     if (!activeOrder || !['arrived', 'waiting'].includes(activeOrder.status)) return;
@@ -448,17 +502,18 @@ export default function App() {
             {auth.user?.first_name} {auth.user?.last_name}
           </div>
           <div className="text-[12px] text-[#444444]">
-            Balans: {formatSum(walletData?.wallet?.balance || 0)}
+            Balans: {formatSum(walletData?.wallet?.balance || 0)} • Kunlik: {formatSum(driverStats?.today_earnings || 0)}
           </div>
         </div>
         <button
           type="button"
           onClick={toggleOnline}
-          className={`px-4 py-2 rounded-[12px] text-[13px] font-semibold ${
+          className={`px-3.5 py-2 rounded-[12px] text-[13px] font-semibold flex items-center gap-1.5 transition ${
             isOnline ? 'bg-[#16A36A] text-white' : 'bg-[#F3F4F6] text-[#444444]'
           }`}
         >
-          {isOnline ? 'Onlayn' : 'Oflayn'}
+          <MIcon name={isOnline ? 'online' : 'offline'} className="text-[16px]" />
+          <span>{isOnline ? 'Onlayn' : 'Oflayn'}</span>
         </button>
       </header>
 
@@ -492,8 +547,42 @@ export default function App() {
                   </span>
                 </div>
                 <div className="text-[14px] text-[#444444]">
-                  {activeOrder.pickup_address} → {activeOrder.dropoff_address}
+                  {activeOrder.pickup_address} → {activeOrder.dropoff_address || 'Ochiq yo‘nalish'}
                 </div>
+
+                {activeOrder.status !== 'completed' && activeOrder.status !== 'cancelled' && (
+                  <div className="h-[220px] rounded-[14px] overflow-hidden border border-black/10 relative">
+                    <DriverMap
+                      driverPos={driverPos}
+                      targetType={activeOrder.status === 'in_progress' ? 'dropoff' : 'pickup'}
+                      targetLabel={
+                        activeOrder.status === 'in_progress'
+                          ? activeOrder.dropoff_address || 'Borish manzili'
+                          : activeOrder.pickup_address || 'Mijoz manzili'
+                      }
+                      targetPos={
+                        activeOrder.status === 'in_progress'
+                          ? activeOrder.dropoff_lat && activeOrder.dropoff_lng
+                            ? { lat: activeOrder.dropoff_lat, lng: activeOrder.dropoff_lng }
+                            : null
+                          : activeOrder.pickup_lat && activeOrder.pickup_lng
+                            ? { lat: activeOrder.pickup_lat, lng: activeOrder.pickup_lng }
+                            : null
+                      }
+                      routeGeometry={routeGeometry}
+                    />
+                  </div>
+                )}
+
+                {activeOrder.customer_phone && (
+                  <a
+                    href={`tel:${activeOrder.customer_phone}`}
+                    className="flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#F3F4F6] text-[#171717] text-[13px] font-medium"
+                  >
+                    <MIcon name="call" className="text-[16px] text-[#16A36A]" />
+                    <span>Mijozga qo‘ng‘iroq: {activeOrder.customer_phone}</span>
+                  </a>
+                )}
 
                 {['arrived', 'waiting'].includes(activeOrder.status) && (
                   <div className="p-3 rounded-[12px] bg-[#F3F4F6]">
@@ -538,13 +627,36 @@ export default function App() {
                   </button>
                 )}
                 {activeOrder.status === 'completed' && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveOrder(null)}
-                    className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px]"
-                  >
-                    Yangi buyurtmalarga qaytish
-                  </button>
+                  <div className="space-y-3 pt-1">
+                    <div className="p-4 rounded-[14px] bg-[#16A36A]/10 border border-[#16A36A]/20 space-y-2">
+                      <div className="flex items-center gap-2 text-[#16A36A] font-semibold text-[14px]">
+                        <MIcon name="check_circle" className="text-[18px]" />
+                        <span>Safar yakunlandi</span>
+                      </div>
+                      <div className="flex justify-between items-baseline">
+                        <span className="text-[13px] text-[#444444]">Buyurtma summasi:</span>
+                        <span className="text-[22px] font-semibold text-[#171717]">
+                          {formatSum(
+                            activeOrder.payment_amount ??
+                              activeOrder.trip_final_price ??
+                              activeOrder.estimated_price ??
+                              0,
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-[12px] text-[#444444] pt-1 border-t border-[#16A36A]/15">
+                        <span>Masofa: {Number(activeOrder.trip_distance_km || 0).toFixed(2)} km</span>
+                        <span>Kunlik balans: {formatSum(driverStats?.today_earnings || 0)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveOrder(null)}
+                      className="w-full py-3.5 rounded-[12px] bg-[#FFC107] text-[#171717] font-semibold text-[15px]"
+                    >
+                      Yangi buyurtmalarga qaytish
+                    </button>
+                  </div>
                 )}
               </div>
             ) : (
@@ -595,14 +707,22 @@ export default function App() {
 
         {tab === 'wallet' && walletData && (
           <div className="space-y-3">
-            <div className="bg-white rounded-[16px] p-4 space-y-1.5 shadow-xs">
-              <div className="text-[12px] text-[#444444]">Joriy balans</div>
-              <div className="text-[24px] font-semibold text-[#171717]">
-                {formatSum(walletData.wallet?.balance || 0)}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="bg-white rounded-[16px] p-4 space-y-1 shadow-xs">
+                <div className="text-[12px] text-[#444444]">Joriy balans</div>
+                <div className="text-[20px] font-semibold text-[#171717]">
+                  {formatSum(walletData.wallet?.balance || 0)}
+                </div>
               </div>
-              <div className="text-[12px] text-[#444444]">
-                Balans faqat administrator tomonidan to‘ldiriladi.
+              <div className="bg-white rounded-[16px] p-4 space-y-1 shadow-xs border-l-4 border-[#16A36A]">
+                <div className="text-[12px] text-[#444444]">Kunlik balans ({driverStats?.today_trips || 0} safar)</div>
+                <div className="text-[20px] font-semibold text-[#16A36A]">
+                  {formatSum(driverStats?.today_earnings || 0)}
+                </div>
               </div>
+            </div>
+            <div className="bg-white rounded-[12px] p-3 text-[12px] text-[#444444]">
+              Balans faqat administrator tomonidan to‘ldiriladi.
             </div>
             {(walletData.transactions || []).map((tx: any) => (
               <div
@@ -619,16 +739,58 @@ export default function App() {
         )}
 
         {tab === 'profile' && (
-          <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs text-[14px]">
-            <div className="font-semibold text-[16px] text-[#171717]">Haydovchi profili</div>
-            <div className="text-[#444444]">Telefon: {auth.user?.phone}</div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="w-full py-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] font-semibold"
-            >
-              Chiqish
-            </button>
+          <div className="space-y-3">
+            <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs text-[14px]">
+              <div className="font-semibold text-[16px] text-[#171717]">Haydovchi profili</div>
+              <div className="text-[#444444]">Telefon: {auth.user?.phone}</div>
+              {driverStats?.brand && (
+                <div className="text-[#444444]">
+                  Avtomobil: {driverStats.brand} {driverStats.model} ({driverStats.plate_number})
+                </div>
+              )}
+              <div className="pt-2 border-t border-black/5 space-y-2">
+                <div className="text-[13px] font-medium text-[#171717] flex items-center gap-1.5">
+                  <MIcon name="sliders" className="text-[16px]" />
+                  <span>Qabul qilinadigan tarif</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: 'all', label: 'Barchasi' },
+                    { id: 'tar_standard', label: 'Standart' },
+                    { id: 'tar_comfort', label: 'Komfort' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={async () => {
+                        const next = opt.id as 'all' | 'tar_standard' | 'tar_comfort';
+                        setPreferredTariff(next);
+                        await apiFetch('/api/driver/tariff', {
+                          method: 'PUT',
+                          body: JSON.stringify({ preferredTariff: next }),
+                        });
+                        loadDriverState();
+                      }}
+                      className={`py-2.5 px-2 rounded-[10px] text-[12px] font-medium transition ${
+                        preferredTariff === opt.id
+                          ? 'bg-[#FFC107] text-[#171717] ring-2 ring-[#FFC107]'
+                          : 'bg-[#F3F4F6] text-[#444444]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full py-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] font-semibold flex items-center justify-center gap-2"
+              >
+                <MIcon name="logout" className="text-[18px]" />
+                <span>Chiqish</span>
+              </button>
+            </div>
           </div>
         )}
       </main>

@@ -286,6 +286,7 @@ export class OrdersService implements OnModuleDestroy {
       tariffId?: string;
       paymentMethod?: 'cash' | 'card';
       idempotencyKey?: string;
+      customerPhone?: string;
     },
   ) {
     if (
@@ -308,6 +309,18 @@ export class OrdersService implements OnModuleDestroy {
     let customer = this.database.db
       .prepare(`SELECT * FROM customers WHERE user_id = ?`)
       .get(userId) as any;
+
+    if (body.customerPhone && body.customerPhone.trim().length >= 7) {
+      const cleaned = body.customerPhone.trim().replace(/[^\d+]/g, '');
+      const existingOwner = this.database.db
+        .prepare(`SELECT id FROM users WHERE phone = ? AND id != ?`)
+        .get(cleaned, userId);
+      if (!existingOwner) {
+        this.database.db
+          .prepare(`UPDATE users SET phone = ? WHERE id = ?`)
+          .run(cleaned, userId);
+      }
+    }
 
     if (!customer) {
       const custId = uid('cust');
@@ -483,10 +496,11 @@ export class OrdersService implements OnModuleDestroy {
            AND d.is_busy = 0
            AND d.verification_status = 'approved'
            AND d.service_type = 'passenger'
+           AND (COALESCE(d.preferred_tariff, 'all') = 'all' OR d.preferred_tariff = ?)
            AND u.is_blocked = 0
            AND d.id NOT IN (SELECT driver_id FROM driver_dispatch WHERE order_id = ?)`,
       )
-      .all(orderId) as Array<{
+      .all(order.tariff_id, orderId) as Array<{
       id: string;
       user_id: string;
       rating: number;
@@ -594,6 +608,7 @@ export class OrdersService implements OnModuleDestroy {
       return [];
     }
 
+    const prefTariff = driver.preferred_tariff || 'all';
     const rows = this.database.db
       .prepare(
         `SELECT o.*, cu.first_name as customer_first_name, cu.last_name as customer_last_name, c.rating as customer_rating,
@@ -603,6 +618,7 @@ export class OrdersService implements OnModuleDestroy {
          JOIN users cu ON cu.id = c.user_id
          LEFT JOIN driver_dispatch dd ON dd.order_id = o.id AND dd.driver_id = ?
          WHERE o.status = 'searching' AND o.driver_id IS NULL
+           AND (COALESCE(?, 'all') = 'all' OR o.tariff_id = ?)
            AND (
              dd.response_status = 'offered'
              OR NOT EXISTS (
@@ -611,7 +627,7 @@ export class OrdersService implements OnModuleDestroy {
            )
          ORDER BY o.created_at DESC`,
       )
-      .all(driver.id) as any[];
+      .all(driver.id, prefTariff, prefTariff) as any[];
 
     return rows.map((r) => ({ ...r, tariff_snapshot: JSON.parse(r.tariff_snapshot) }));
   }

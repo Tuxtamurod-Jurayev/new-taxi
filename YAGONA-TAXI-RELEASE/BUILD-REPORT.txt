@@ -9,7 +9,7 @@ Gradle: Gradle Wrapper (apps/customer-android/android/gradlew, apps/driver-andro
 1. Yagona-Taxi.apk (Mijoz)
 - Package ID: uz.yagonataxi.customer
 - Version: 1.0 (versionCode 1)
-- Size: 5,799,355 bytes
+- Size: 5,803,435 bytes
 - Build Type: Signed Release (assembleRelease)
 - API Base URL: https://yagona-taxi-api.onrender.com
 - Visuals: Split Customer Round Icon, Adaptive/Monochrome, BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize, Socket join:order + 8s polling, Server URL config
@@ -17,7 +17,7 @@ Gradle: Gradle Wrapper (apps/customer-android/android/gradlew, apps/driver-andro
 2. Taxi-Haydovchi.apk (Haydovchi)
 - Package ID: uz.yagonataxi.driver
 - Version: 1.0 (versionCode 1)
-- Size: 5,788,082 bytes
+- Size: 5,837,465 bytes
 - Build Type: Signed Release (assembleRelease)
 - API Base URL: https://yagona-taxi-api.onrender.com
 - Visuals: Split Driver Round Icon, Adaptive/Monochrome, BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize, Real-time GPS watchPosition, /api/driver/online + 10s polling, Server URL config
