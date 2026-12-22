@@ -1,6 +1,6 @@
 YAGONA TAXI — PRODUCTION RELEASE BUILD REPORT
 ==============================================
-Build Date: 2026-12-19
+Build Date: 2026-12-22
 OS: Windows 10 Pro (AMD64)
 JDK: OpenJDK 21.0.9 (C:\Program Files\Android\Android Studio\jbr)
 Android SDK: android-35, android-36.1 (build-tools 36.1.0, platform-tools 36.0.2)
@@ -9,23 +9,24 @@ Gradle: Gradle Wrapper (apps/customer-android/android/gradlew, apps/driver-andro
 1. Yagona-Taxi.apk (Mijoz)
 - Package ID: uz.yagonataxi.customer
 - Version: 1.0 (versionCode 1)
-- Size: 6,581,348 bytes
-- Build Type: Signed Release (assembleRelease)
+- Size: 6,181,277 bytes
+- Build Type: Signed Release (assembleRelease, verified via apksigner)
 - API Base URL: https://yagona-taxi-api.onrender.com
-- Visuals: Split Customer Round Icon, Adaptive/Monochrome, BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize, Socket join:order + 8s polling, Server URL config
+- Visuals: Restored cartoon smiling taxi logo (launcher, adaptive, splash), Light-mode Image 1 UI, Light BrandIntroScreen ("XUSH KELIBSIZ!", gold progress bar, "Yo‘lingiz bexatar bo‘lsin!"), OSM + ArcGIS fallback tiles, smooth Yandex-style car animation with shortest-angle bearing rotation, stale-pickup fix, approach-route throttling, Uzbek history status labels
 
 2. Taxi-Haydovchi.apk (Haydovchi)
 - Package ID: uz.yagonataxi.driver
 - Version: 1.0 (versionCode 1)
-- Size: 6,616,281 bytes
-- Build Type: Signed Release (assembleRelease)
+- Size: 6,216,649 bytes
+- Build Type: Signed Release (assembleRelease, verified via apksigner)
 - API Base URL: https://yagona-taxi-api.onrender.com
-- Visuals: Split Driver Round Icon, Adaptive/Monochrome, BrandIntroScreen, WindowInsets Edge-to-Edge & adjustResize, Real-time GPS watchPosition, /api/driver/online + 10s polling, Server URL config
+- Visuals: Restored cartoon smiling taxi logo (launcher, adaptive, splash), Light-mode Image 1 UI, Admin-only Login + Password, Light BrandIntroScreen, OSM + ArcGIS fallback tiles, smooth Yandex-style car animation + idle green A pin transition, React Icons matching Image 1, single-line Kunlik balance
 
 3. Automated Tests & Web Build
 - API TypeScript Build (tsc -p tsconfig.json): PASSED
 - API Test Suite (tsx --test test/taxi.test.ts): 16/16 PASSED (0 failed)
 - Admin Web Panel Build (apps/web): PASSED (Vite production bundle)
+- Customer & Driver Vite Builds: PASSED
 
 4. Device Installation Note
-- adb devices: 0 physical devices or emulators attached in the current environment; APKs are signed and ready for installation on Android devices.
+- Signed APKs copied to YAGONA-TAXI-RELEASE/ and verified with apksigner; ready for installation on Android devices.

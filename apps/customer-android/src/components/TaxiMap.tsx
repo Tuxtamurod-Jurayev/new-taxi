@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 
 export interface MapDriver {
   driver_id?: string;
@@ -40,6 +41,11 @@ function calcBearing(lat1: number, lng1: number, lat2: number, lng2: number): nu
     Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
     Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLng);
   return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function shortestAngle(from: number, to: number): number {
+  const diff = ((to - from + 540) % 360) - 180;
+  return from + diff;
 }
 
 function makeCircleIcon(color: string, label: string) {
@@ -98,14 +104,32 @@ export function TaxiMap({
       attributionControl: false,
       touchZoom: true,
     });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    const tile = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
     }).addTo(map);
+    tile.on('tileerror', (ev: any) => {
+      const img = ev?.tile as HTMLImageElement | undefined;
+      const coords = ev?.coords;
+      if (!img || !coords || img.dataset.fallbackUsed) return;
+      img.dataset.fallbackUsed = '1';
+      img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coords.z}/${coords.y}/${coords.x}`;
+    });
     const group = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = group;
 
+    const t1 = setTimeout(() => map.invalidateSize(), 150);
+    const t2 = setTimeout(() => map.invalidateSize(), 600);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(() => map.invalidateSize());
+      ro.observe(containerRef.current);
+    }
+
     return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      ro?.disconnect();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       map.remove();
       mapRef.current = null;
@@ -150,11 +174,22 @@ export function TaxiMap({
     if (routes.length > 0) {
       routes.forEach((rt) => {
         const isSelected = rt.index === selectedRouteIndex;
+        if (isSelected) {
+          L.polyline(rt.geometry, {
+            color: '#FFFFFF',
+            weight: 8,
+            opacity: 0.78,
+            lineJoin: 'round',
+            lineCap: 'round',
+          }).addTo(group);
+        }
         L.polyline(rt.geometry, {
           color: isSelected ? '#16a34a' : '#94a3b8',
           weight: isSelected ? 5 : 4,
           dashArray: isSelected ? undefined : '6 6',
-          opacity: isSelected ? 0.92 : 0.65,
+          opacity: isSelected ? 0.95 : 0.65,
+          lineJoin: 'round',
+          lineCap: 'round',
         }).addTo(group);
       });
     } else if (pickup && dropoff) {
@@ -174,17 +209,17 @@ export function TaxiMap({
         (Math.abs(prevPos.lat - activeDriver.lat) > 0.00001 ||
           Math.abs(prevPos.lng - activeDriver.lng) > 0.00001);
       const nextHeading = moved
-        ? calcBearing(prevPos!.lat, prevPos!.lng, activeDriver.lat, activeDriver.lng)
+        ? shortestAngle(prevPos?.heading ?? 0, calcBearing(prevPos!.lat, prevPos!.lng, activeDriver.lat, activeDriver.lng))
         : prevPos?.heading ?? 0;
 
       if (!activeMarkerRef.current) {
         activeMarkerRef.current = L.marker([activeDriver.lat, activeDriver.lng], {
-          icon: makeCarIcon('#fde047', '#0f172a', nextHeading),
+          icon: makeCarIcon('#FFC107', '#0f172a', nextHeading),
         })
           .bindPopup(activeDriver.label || 'Haydovchi')
           .addTo(map);
       } else {
-        activeMarkerRef.current.setIcon(makeCarIcon('#fde047', '#0f172a', nextHeading));
+        activeMarkerRef.current.setIcon(makeCarIcon('#FFC107', '#0f172a', nextHeading));
         if (moved && prevPos) {
           if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
           const startLat = prevPos.lat;
@@ -192,11 +227,12 @@ export function TaxiMap({
           const endLat = activeDriver.lat;
           const endLng = activeDriver.lng;
           const startTime = performance.now();
-          const durationMs = 900;
+          const durationMs = 1500;
           const step = (now: number) => {
             const t = Math.min(1, (now - startTime) / durationMs);
-            const curLat = startLat + (endLat - startLat) * t;
-            const curLng = startLng + (endLng - startLng) * t;
+            const ease = 1 - Math.pow(1 - t, 3);
+            const curLat = startLat + (endLat - startLat) * ease;
+            const curLng = startLng + (endLng - startLng) * ease;
             activeMarkerRef.current?.setLatLng([curLat, curLng]);
             if (t < 1) animFrameRef.current = requestAnimationFrame(step);
           };
@@ -211,9 +247,18 @@ export function TaxiMap({
       if (showApproachLine && pickup) {
         if (approachRoute && approachRoute.length > 1) {
           L.polyline(approachRoute, {
+            color: '#FFFFFF',
+            weight: 8,
+            opacity: 0.78,
+            lineJoin: 'round',
+            lineCap: 'round',
+          }).addTo(group);
+          L.polyline(approachRoute, {
             color: '#2563eb',
             weight: 5,
-            opacity: 0.92,
+            opacity: 0.95,
+            lineJoin: 'round',
+            lineCap: 'round',
           }).addTo(group);
         } else {
           L.polyline(
@@ -246,5 +291,5 @@ export function TaxiMap({
     }
   }, [pickup, dropoff, activeDriver, showApproachLine, approachRoute, routes, selectedRouteIndex, nearbyDrivers]);
 
-  return <div ref={containerRef} className={className} />;
+  return <div ref={containerRef} className={`${className} z-10 bg-[#E5E7EB]`} />;
 }
