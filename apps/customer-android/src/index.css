@@ -11,6 +11,10 @@
   --yg-blue: #2878D0;
 }
 
+.leaflet-control-attribution {
+  display: none !important;
+}
+
 html, body, #root {
   height: 100%;
   margin: 0;

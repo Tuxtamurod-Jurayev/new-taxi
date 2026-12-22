@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Socket } from 'socket.io-client';
 import {
   apiFetch,
@@ -13,6 +13,71 @@ import {
 import { BrandIntroScreen } from './components/BrandIntroScreen';
 import { DriverMap, LatLng } from './components/DriverMap';
 import { MIcon } from './components/MIcon';
+
+const STATUS_LABELS: Record<string, string> = {
+  searching: 'Qidirilmoqda',
+  accepted: 'Qabul qilindi',
+  arriving: 'Kelmoqda',
+  arrived: 'Yetib keldi',
+  waiting: 'Kutishda',
+  in_progress: 'Safarda',
+  completed: 'Yakunlandi',
+  cancelled: 'Bekor qilindi',
+};
+
+function shortAddr(addr?: string): string {
+  if (!addr) return 'Ochiq yo‘nalish';
+  const cleaned = addr
+    .replace(/,?\s*O['‘`]zbekiston/gi, '')
+    .replace(/,?\s*Uzbekistan/gi, '')
+    .trim();
+  const parts = cleaned.split(',').map((s) => s.trim()).filter(Boolean);
+  return parts.slice(0, 2).join(', ') || cleaned;
+}
+
+function speakUz(text: string) {
+  try {
+    navigator.vibrate?.([220, 100, 220]);
+  } catch {
+    // ignore
+  }
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(720, now);
+      osc.frequency.setValueAtTime(980, now + 0.14);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const uzVoice = voices.find((v) => v.lang?.toLowerCase().startsWith('uz'));
+      if (uzVoice) {
+        utt.voice = uzVoice;
+        utt.lang = uzVoice.lang;
+      }
+      utt.rate = 0.95;
+      window.speechSynthesis.speak(utt);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -41,6 +106,12 @@ export default function App() {
   const [availableOrders, setAvailableOrders] = useState<any[]>([]);
   const [completedOrders, setCompletedOrders] = useState<any[]>([]);
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
+  const [liveMeter, setLiveMeter] = useState<{ distanceKm: number; currentPrice: number; durationSeconds: number } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [unreadChat, setUnreadChat] = useState(0);
+  const seenOrderIdsRef = useRef<Set<string>>(new Set());
   const [waitCountdown, setWaitCountdown] = useState(60);
   const [paidWaitInfo, setPaidWaitInfo] = useState({ seconds: 0, charge: 0 });
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +233,10 @@ export default function App() {
       }).catch(() => {});
 
       if (activeOrder?.id && activeOrder.status === 'in_progress') {
-        apiFetch(`/api/orders/${activeOrder.id}/locations`, {
+        const endpoint = activeOrder.trip_id
+          ? `/api/orders/trips/${activeOrder.trip_id}/locations/sync`
+          : `/api/orders/${activeOrder.id}/locations`;
+        apiFetch(endpoint, {
           method: 'POST',
           body: JSON.stringify({
             points: [
@@ -170,13 +244,21 @@ export default function App() {
                 lat,
                 lng,
                 accuracy,
-                speed,
-                heading,
                 recordedAt: new Date().toISOString(),
               },
             ],
           }),
-        }).catch(() => {});
+        })
+          .then((res) => {
+            if (res && typeof res.distanceKm === 'number') {
+              setLiveMeter({
+                distanceKm: res.distanceKm,
+                currentPrice: res.currentPrice ?? 0,
+                durationSeconds: res.durationSeconds ?? 0,
+              });
+            }
+          })
+          .catch(() => {});
       }
     };
 
@@ -193,22 +275,52 @@ export default function App() {
     return () => navigator.geolocation.clearWatch(watchId);
   }, [auth?.token, isOnline, activeOrder?.id, activeOrder?.status]);
 
-  // 10s polling fallback for available orders when online
+  // 5s polling fallback for available orders when online (with voice alert for new orders)
   useEffect(() => {
     if (!auth?.token || !isOnline || activeOrder) return;
     const timer = setInterval(() => {
       apiFetch('/api/orders/available')
-        .then(setAvailableOrders)
+        .then((list: any[]) => {
+          const arr = Array.isArray(list) ? list : [];
+          let hasBrandNew = false;
+          for (const o of arr) {
+            if (!seenOrderIdsRef.current.has(o.id)) {
+              seenOrderIdsRef.current.add(o.id);
+              hasBrandNew = true;
+            }
+          }
+          if (hasBrandNew) speakUz('Yangi buyurtma keldi');
+          setAvailableOrders(arr);
+        })
         .catch(() => {});
-    }, 10000);
+    }, 5000);
     return () => clearInterval(timer);
   }, [auth?.token, isOnline, activeOrder?.id]);
+
+  // Load chat messages when active order changes
+  useEffect(() => {
+    if (!activeOrder?.id || ['completed', 'cancelled'].includes(activeOrder.status)) {
+      setChatMessages([]);
+      setUnreadChat(0);
+      setChatOpen(false);
+      return;
+    }
+    apiFetch(`/api/orders/${activeOrder.id}/chat`)
+      .then((msgs) => {
+        if (Array.isArray(msgs)) setChatMessages(msgs);
+      })
+      .catch(() => {});
+  }, [activeOrder?.id]);
 
   useEffect(() => {
     if (!socket) return;
     const onNewOrder = (ord: any) => {
       if (preferredTariff !== 'all' && ord.tariff_id && ord.tariff_id !== preferredTariff) {
         return;
+      }
+      if (!seenOrderIdsRef.current.has(ord.id)) {
+        seenOrderIdsRef.current.add(ord.id);
+        speakUz('Yangi buyurtma keldi');
       }
       setAvailableOrders((prev) =>
         prev.some((x) => x.id === ord.id) ? prev : [ord, ...prev],
@@ -223,6 +335,17 @@ export default function App() {
     const onUpdated = (ord: any) => {
       setActiveOrder((prev: any) => (!prev || prev.id === ord.id ? ord : prev));
     };
+    const onTripMeter = (p: any) => {
+      if (p && typeof p.distanceKm === 'number') setLiveMeter(p);
+    };
+    const onChatMsg = (msg: any) => {
+      if (!msg) return;
+      setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      if (msg.sender_role !== 'driver') {
+        setUnreadChat((u) => (chatOpen ? 0 : u + 1));
+        speakUz('Mijozdan yangi xabar');
+      }
+    };
 
     const onConnect = () => {
       setError(null);
@@ -233,6 +356,8 @@ export default function App() {
     socket.on('order:offer_expired', onExpired);
     socket.on('order:closed', onClosed);
     socket.on('order:updated', onUpdated);
+    socket.on('trip:meter', onTripMeter);
+    socket.on('chat:message', onChatMsg);
     window.addEventListener('online', handleReconnect);
     return () => {
       socket.off('connect', onConnect);
@@ -240,9 +365,11 @@ export default function App() {
       socket.off('order:offer_expired', onExpired);
       socket.off('order:closed', onClosed);
       socket.off('order:updated', onUpdated);
+      socket.off('trip:meter', onTripMeter);
+      socket.off('chat:message', onChatMsg);
       window.removeEventListener('online', handleReconnect);
     };
-  }, [socket, preferredTariff]);
+  }, [socket, preferredTariff, chatOpen]);
 
   // Fetch road route for active order: driver -> pickup (before trip) or -> dropoff (during trip)
   useEffect(() => {
@@ -536,23 +663,35 @@ export default function App() {
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-[#F3F4F6] text-[#171717]">
-      <header className="bg-white border-b border-black/5 px-4 py-3 flex items-center justify-between">
-        <div>
-          <div className="font-semibold text-[16px] text-[#171717]">
+      <header className="bg-white border-b border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <div className="font-semibold text-[15px] text-[#0F172A] truncate leading-tight">
             {auth.user?.first_name} {auth.user?.last_name}
           </div>
-          <div className="text-[12px] text-[#444444]">
-            Balans: {formatSum(walletData?.wallet?.balance || 0)} • Kunlik: {formatSum(driverStats?.today_earnings || 0)}
+          <div className="text-[11px] text-slate-600 mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
+            <span>Kunlik:</span>
+            <span className="font-semibold text-[#16A34A] tabular-nums">
+              {formatSum(driverStats?.today_earnings || 0)}
+            </span>
           </div>
         </div>
         <button
           type="button"
           onClick={toggleOnline}
-          className={`px-3.5 py-2 rounded-[12px] text-[13px] font-semibold flex items-center gap-1.5 transition ${
-            isOnline ? 'bg-[#16A36A] text-white' : 'bg-[#F3F4F6] text-[#444444]'
+          className={`px-3 py-2 rounded-[12px] text-[12px] font-semibold flex items-center gap-1.5 shrink-0 transition shadow-xs ${
+            isOnline
+              ? 'bg-[#16A34A] text-white'
+              : 'bg-[#0F172A] text-slate-200'
           }`}
         >
-          <MIcon name={isOnline ? 'online' : 'offline'} className="text-[16px]" />
+          {isOnline ? (
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75" />
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white" />
+            </span>
+          ) : (
+            <MIcon name="offline" className="text-[15px] text-[#FFC107]" />
+          )}
           <span>{isOnline ? 'Onlayn' : 'Oflayn'}</span>
         </button>
       </header>
@@ -583,27 +722,61 @@ export default function App() {
           <>
             {activeOrder ? (
               <div className="bg-white rounded-[16px] p-4 space-y-3 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[16px] text-[#171717]">
-                    Buyurtma #{activeOrder.id.slice(-6)}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[15px] text-[#0F172A]">
+                    #{activeOrder.id.slice(-6)}
                   </span>
-                  <span className="px-2.5 py-1 rounded-[8px] bg-[#FFC107]/20 text-[#171717] text-[12px] font-medium">
-                    {activeOrder.status}
+                  <span
+                    className={`px-2.5 py-1 rounded-[8px] text-[11px] font-semibold ${
+                      activeOrder.status === 'in_progress'
+                        ? 'bg-[#16A34A] text-white'
+                        : activeOrder.status === 'arrived' || activeOrder.status === 'waiting'
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#FFC107] text-[#0F172A]'
+                    }`}
+                  >
+                    {STATUS_LABELS[activeOrder.status] || activeOrder.status}
                   </span>
                 </div>
-                <div className="text-[14px] text-[#444444]">
-                  {activeOrder.pickup_address} → {activeOrder.dropoff_address || 'Ochiq yo‘nalish'}
+                <div className="flex items-center gap-2 text-[13px] text-[#0F172A] bg-slate-50 border border-slate-200 rounded-[10px] px-3 py-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#16A34A] shrink-0" />
+                  <span className="truncate font-medium">{shortAddr(activeOrder.pickup_address)}</span>
+                  <span className="text-slate-400 shrink-0">→</span>
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#FFC107] shrink-0" />
+                  <span className="truncate font-medium">{shortAddr(activeOrder.dropoff_address)}</span>
                 </div>
 
+                {activeOrder.status === 'in_progress' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-2.5 rounded-[12px] bg-[#16A34A]/10 border border-[#16A34A]/25 text-center">
+                      <div className="text-[11px] text-[#15803D]">Masofa</div>
+                      <div className="text-[17px] font-semibold text-[#0F172A] tabular-nums">
+                        {Number(liveMeter?.distanceKm ?? activeOrder.trip_distance_km ?? 0).toFixed(2)} km
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-[12px] bg-[#FFF8E1] border border-[#FFC107]/60 text-center">
+                      <div className="text-[11px] text-amber-900">Joriy summa</div>
+                      <div className="text-[17px] font-semibold text-[#0F172A] tabular-nums">
+                        {formatSum(
+                          liveMeter?.currentPrice ??
+                            activeOrder.trip_final_price ??
+                            activeOrder.estimated_price ??
+                            0,
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {activeOrder.status !== 'completed' && activeOrder.status !== 'cancelled' && (
-                  <div className="h-[220px] rounded-[14px] overflow-hidden border border-black/10 relative">
+                  <div className="h-[210px] rounded-[14px] overflow-hidden border border-slate-200 relative">
                     <DriverMap
                       driverPos={driverPos}
                       targetType={activeOrder.status === 'in_progress' ? 'dropoff' : 'pickup'}
                       targetLabel={
                         activeOrder.status === 'in_progress'
-                          ? activeOrder.dropoff_address || 'Borish manzili'
-                          : activeOrder.pickup_address || 'Mijoz manzili'
+                          ? shortAddr(activeOrder.dropoff_address)
+                          : shortAddr(activeOrder.pickup_address)
                       }
                       targetPos={
                         activeOrder.status === 'in_progress'
@@ -619,14 +792,32 @@ export default function App() {
                   </div>
                 )}
 
-                {activeOrder.customer_phone && (
-                  <a
-                    href={`tel:${activeOrder.customer_phone}`}
-                    className="flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#F3F4F6] text-[#171717] text-[13px] font-medium"
-                  >
-                    <MIcon name="call" className="text-[16px] text-[#16A36A]" />
-                    <span>Mijozga qo‘ng‘iroq: {activeOrder.customer_phone}</span>
-                  </a>
+                {activeOrder.status !== 'completed' && activeOrder.status !== 'cancelled' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={activeOrder.customer_phone ? `tel:${activeOrder.customer_phone}` : undefined}
+                      className="flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#16A34A] text-white text-[13px] font-semibold shadow-xs"
+                    >
+                      <MIcon name="call" className="text-[17px]" />
+                      <span>Qo‘ng‘iroq</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnreadChat(0);
+                        setChatOpen(true);
+                      }}
+                      className="relative flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#0F172A] text-[#FFC107] text-[13px] font-semibold shadow-xs"
+                    >
+                      <MIcon name="chat" className="text-[17px]" />
+                      <span>Xabar</span>
+                      {unreadChat > 0 && (
+                        <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#DC2626] text-white text-[10px] flex items-center justify-center font-semibold">
+                          {unreadChat}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 )}
 
                 {['arrived', 'waiting'].includes(activeOrder.status) && (
@@ -885,7 +1076,7 @@ export default function App() {
         )}
       </main>
 
-      <nav className="bg-white border-t border-black/5 grid grid-cols-3 text-[12px] py-1">
+      <nav className="bg-white border-t border-slate-200 grid grid-cols-3 gap-1.5 p-2 text-[12px] shrink-0">
         {[
           { id: 'home', label: 'Buyurtmalar', icon: 'local_taxi' },
           { id: 'wallet', label: 'Balans', icon: 'account_balance_wallet' },
@@ -897,22 +1088,96 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setTab(item.id as any)}
-              className={`py-1.5 flex flex-col items-center gap-0.5 ${
-                active ? 'text-[#171717] font-semibold' : 'text-[#444444]'
+              className={`py-2.5 rounded-[14px] flex flex-col items-center gap-1 transition font-medium ${
+                active
+                  ? 'bg-[#0F172A] text-[#FFC107] shadow-sm'
+                  : 'bg-slate-100 text-slate-600'
               }`}
             >
-              <span
-                className={`px-4 py-1 rounded-full transition ${
-                  active ? 'bg-[#FFC107]/25 text-[#171717]' : 'bg-transparent'
-                }`}
-              >
-                <MIcon name={item.icon} className="text-[20px]" />
-              </span>
-              <span>{item.label}</span>
+              <MIcon name={item.icon} className="text-[20px]" />
+              <span className="leading-none">{item.label}</span>
             </button>
           );
         })}
       </nav>
+
+      {/* Driver Order Chat Modal */}
+      {chatOpen && activeOrder && (
+        <div className="fixed inset-0 bg-black/50 z-[800] flex items-end justify-center">
+          <div className="bg-white w-full max-w-md rounded-t-[24px] p-4 space-y-3 h-[68dvh] flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <div className="font-semibold text-[15px] text-[#0F172A] flex items-center gap-2">
+                <MIcon name="chat" className="text-[18px] text-[#FFC107]" />
+                <span>Mijoz bilan chat</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-700"
+              >
+                <MIcon name="close" className="text-[18px]" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {chatMessages.length === 0 ? (
+                <div className="text-center text-[13px] text-slate-400 pt-10">
+                  Hozircha xabarlar yo‘q
+                </div>
+              ) : (
+                chatMessages.map((m) => {
+                  const mine = m.sender_role === 'driver';
+                  return (
+                    <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[80%] px-3 py-2 rounded-[14px] text-[13px] ${
+                          mine
+                            ? 'bg-[#FFC107] text-[#0F172A]'
+                            : 'bg-slate-100 text-[#0F172A]'
+                        }`}
+                      >
+                        {m.message}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const text = chatInput.trim();
+                if (!text) return;
+                setChatInput('');
+                try {
+                  const msg = await apiFetch(`/api/orders/${activeOrder.id}/chat`, {
+                    method: 'POST',
+                    body: JSON.stringify({ message: text }),
+                  });
+                  if (msg?.id) {
+                    setChatMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
+                  }
+                } catch {
+                  // ignore
+                }
+              }}
+              className="flex items-center gap-2 pt-2 border-t border-slate-200"
+            >
+              <input
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Xabar yozing..."
+                className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-slate-100 text-[14px] text-[#0F172A] outline-none"
+              />
+              <button
+                type="submit"
+                className="h-10 w-10 rounded-[12px] bg-[#0F172A] text-[#FFC107] flex items-center justify-center shrink-0"
+              >
+                <MIcon name="send" className="text-[18px]" />
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

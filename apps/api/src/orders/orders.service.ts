@@ -1147,6 +1147,20 @@ export class OrdersService implements OnModuleDestroy {
    * Records single or batched offline GPS points for an active trip.
    * Server validates accuracy, duplicates, and GPS jumps, and computes fare.
    */
+  syncTripLocationsByOrder(
+    orderId: string,
+    userId: string,
+    points: Array<{ lat: number; lng: number; accuracy?: number; recordedAt?: string }>,
+  ) {
+    const trip = this.database.db
+      .prepare(`SELECT id FROM trips WHERE order_id = ? LIMIT 1`)
+      .get(orderId) as { id: string } | undefined;
+    if (!trip) {
+      throw new NotFoundException('Safar topilmadi');
+    }
+    return this.syncTripLocations(trip.id, userId, points);
+  }
+
   syncTripLocations(
     tripId: string,
     userId: string,
@@ -1223,21 +1237,32 @@ export class OrdersService implements OnModuleDestroy {
 
     const newDistanceKm = Number((Number(trip.distance_km) + addedKm).toFixed(3));
     const tariff: TariffSnapshot = JSON.parse(trip.tariff_snapshot);
+    const parseMs = (s?: string) => {
+      if (!s) return Date.now();
+      const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) ? s.replace(' ', 'T') + 'Z' : s;
+      const ms = Date.parse(norm);
+      return Number.isFinite(ms) ? ms : Date.now();
+    };
+
     const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
     const lastMoved = trip.last_moved_at || trip.started_at;
     let totalIdleSec = Number(trip.idle_wait_seconds || 0);
     let nextLastMoved = lastMoved;
 
     if (addedKm > 0.005) {
-      // Car moved: bank any stop time above threshold and reset last_moved_at
-      const stopSec = Math.max(0, Math.floor((Date.now() - Date.parse(lastMoved)) / 1000));
+      // Car moved: bank stop time only if genuinely stopped > 30s and reset last_moved_at
+      const stopSec = Math.max(0, Math.floor((nowMs - parseMs(lastMoved)) / 1000));
       if (stopSec > 30) {
         totalIdleSec += stopSec;
       }
       nextLastMoved = nowIso;
     } else {
-      const stopSec = Math.max(0, Math.floor((Date.now() - Date.parse(lastMoved)) / 1000));
-      totalIdleSec += stopSec;
+      const stopSec = Math.max(0, Math.floor((nowMs - parseMs(lastMoved)) / 1000));
+      if (stopSec >= 5) {
+        totalIdleSec += stopSec;
+        nextLastMoved = nowIso;
+      }
     }
 
     const idleCalc = computeIdleWaitCharge(tariff, totalIdleSec);
@@ -1249,7 +1274,7 @@ export class OrdersService implements OnModuleDestroy {
     );
     const durationSeconds = Math.max(
       1,
-      Math.floor((Date.now() - Date.parse(trip.started_at)) / 1000),
+      Math.floor((nowMs - parseMs(trip.started_at)) / 1000),
     );
 
     this.database.db

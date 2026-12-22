@@ -101,6 +101,19 @@ export class OrdersController {
     return this.ordersService.syncTripLocations(tripId, req.user.sub, body.points || []);
   }
 
+  @Roles('driver')
+  @Post(':id/locations')
+  syncOrderLocations(
+    @Param('id') orderId: string,
+    @Req() req: { user: JwtPayload },
+    @Body()
+    body: {
+      points: Array<{ lat: number; lng: number; accuracy?: number; recordedAt?: string }>;
+    },
+  ) {
+    return this.ordersService.syncTripLocationsByOrder(orderId, req.user.sub, body.points || []);
+  }
+
   @Post(':id/pay')
   confirmPayment(
     @Param('id') id: string,

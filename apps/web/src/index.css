@@ -48,6 +48,10 @@
   z-index: 1;
 }
 
+.leaflet-control-attribution {
+  display: none !important;
+}
+
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;

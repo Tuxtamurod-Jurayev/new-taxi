@@ -121,7 +121,11 @@ export default function App() {
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [phoneInput, setPhoneInput] = useState<string>(() => localStorage.getItem(PHONE_KEY) || '+998');
   const [arrivalBanner, setArrivalBanner] = useState<string | null>(null);
-  const announcedRef = useRef<{ orderId?: string; arrived?: boolean; completed?: boolean }>({});
+  const announcedRef = useRef<{ orderId?: string; accepted?: boolean; arrived?: boolean; completed?: boolean }>({});
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [unreadChat, setUnreadChat] = useState(0);
   const [liveMeter, setLiveMeter] = useState<{
     distanceKm: number;
     currentPrice: number;
@@ -257,16 +261,41 @@ export default function App() {
       }
     };
     const onTripMeter = (p: any) => setLiveMeter(p);
+    const onChatMsg = (msg: any) => {
+      if (!msg) return;
+      setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      if (msg.sender_role !== 'customer') {
+        setUnreadChat((u) => (chatOpen ? 0 : u + 1));
+        speakUz('Haydovchidan yangi xabar');
+      }
+    };
 
     socket.on('order:updated', onOrderUpdated);
     socket.on('driver:location', onDriverLoc);
     socket.on('trip:meter', onTripMeter);
+    socket.on('chat:message', onChatMsg);
     return () => {
       socket.off('order:updated', onOrderUpdated);
       socket.off('driver:location', onDriverLoc);
       socket.off('trip:meter', onTripMeter);
+      socket.off('chat:message', onChatMsg);
     };
-  }, [socket]);
+  }, [socket, chatOpen]);
+
+  // Load chat history for active order
+  useEffect(() => {
+    if (!activeOrder?.id || ['completed', 'cancelled'].includes(activeOrder.status)) {
+      setChatMessages([]);
+      setUnreadChat(0);
+      setChatOpen(false);
+      return;
+    }
+    apiFetch(`/api/orders/${activeOrder.id}/chat`)
+      .then((msgs) => {
+        if (Array.isArray(msgs)) setChatMessages(msgs);
+      })
+      .catch(() => {});
+  }, [activeOrder?.id]);
 
   useEffect(() => {
     if (socket && activeOrder?.id) {
@@ -375,6 +404,10 @@ export default function App() {
     if (announcedRef.current.orderId !== activeOrder.id) {
       announcedRef.current = { orderId: activeOrder.id };
       setArrivalBanner(null);
+    }
+    if (['accepted', 'arriving'].includes(activeOrder.status) && !announcedRef.current.accepted) {
+      announcedRef.current.accepted = true;
+      speakUz('Buyurtmangiz qabul qilindi');
     }
     if (['arrived', 'waiting'].includes(activeOrder.status) && !announcedRef.current.arrived) {
       announcedRef.current.arrived = true;
@@ -554,18 +587,34 @@ export default function App() {
         </button>
       </header>
 
+      {/* Single Clean Arrival / Completion Modal */}
       {arrivalBanner && (
-        <div
-          className="fixed left-4 right-4 z-[750] p-3.5 rounded-[14px] bg-[#16A36A] text-white text-[14px] font-semibold flex items-center justify-between gap-2 shadow-lg"
-          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 68px)' }}
-        >
-          <div className="flex items-center gap-2">
-            <MIcon name="check_circle" className="text-[20px]" />
-            <span>{arrivalBanner}</span>
+        <div className="fixed inset-0 bg-black/45 z-[780] flex items-center justify-center p-6">
+          <div className="max-w-xs w-full bg-white rounded-[22px] p-6 text-center space-y-4 shadow-2xl border border-slate-100">
+            <div className="h-14 w-14 rounded-full bg-[#16A34A] text-white mx-auto flex items-center justify-center shadow-md">
+              <MIcon name="check_circle" className="text-[30px]" />
+            </div>
+            <div className="space-y-1">
+              <div className="text-[18px] font-semibold text-[#0F172A]">{arrivalBanner}</div>
+              {activeOrder?.driver_first_name && (
+                <div className="text-[13px] text-slate-600">
+                  {activeOrder.driver_first_name} • {activeOrder.vehicle_brand} {activeOrder.vehicle_model}
+                </div>
+              )}
+              {activeOrder?.vehicle_plate && (
+                <div className="inline-block mt-1 px-3 py-1 rounded-[8px] bg-[#0F172A] text-[#FFC107] font-mono text-[13px] font-semibold tracking-wider">
+                  {activeOrder.vehicle_plate}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setArrivalBanner(null)}
+              className="w-full py-3 rounded-[12px] bg-[#16A34A] text-white font-semibold text-[15px]"
+            >
+              Tushunarli
+            </button>
           </div>
-          <button type="button" onClick={() => setArrivalBanner(null)} className="text-white/80">
-            <MIcon name="close" className="text-[18px]" />
-          </button>
         </div>
       )}
 
@@ -978,43 +1027,73 @@ export default function App() {
           </>
         ) : (
           <div className="space-y-3">
-            {arrivalBanner && (
-              <div className="p-3 rounded-[14px] bg-[#16A36A] text-white text-[14px] font-medium flex items-center gap-2 shadow-xs">
-                <MIcon name="check_circle" className="text-[18px]" />
-                <span>{arrivalBanner}</span>
-              </div>
-            )}
-            <div className="p-4 rounded-[16px] bg-[#F3F4F6] space-y-2">
-              <div className="text-[12px] text-[#444444]">Buyurtma #{activeOrder.id.slice(-6)}</div>
-              <div className="text-[18px] font-semibold text-[#171717]">
-                {activeOrder.status === 'searching' && 'Sizga yaqin haydovchi qidirilmoqda'}
-                {activeOrder.status === 'accepted' && 'Haydovchi yo‘lga chiqdi'}
-                {activeOrder.status === 'arriving' && 'Haydovchi kelmoqda'}
-                {['arrived', 'waiting'].includes(activeOrder.status) && 'Haydovchi yetib keldi'}
-                {activeOrder.status === 'in_progress' && 'Safar davom etmoqda'}
-                {activeOrder.status === 'completed' && 'Safar yakunlandi'}
+            <div className="p-4 rounded-[18px] bg-white border border-slate-200 shadow-xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[17px] font-semibold text-[#0F172A]">
+                  {activeOrder.status === 'searching' && 'Haydovchi qidirilmoqda...'}
+                  {activeOrder.status === 'accepted' && 'Haydovchi yo‘lga chiqdi'}
+                  {activeOrder.status === 'arriving' && 'Haydovchi kelmoqda'}
+                  {['arrived', 'waiting'].includes(activeOrder.status) && 'Haydovchi yetib keldi'}
+                  {activeOrder.status === 'in_progress' && 'Safarda'}
+                  {activeOrder.status === 'completed' && 'Manzilga yetib keldingiz'}
+                </div>
+                <span className="px-2.5 py-0.5 rounded-[8px] bg-slate-100 text-slate-600 font-mono text-[11px] font-medium shrink-0">
+                  #{activeOrder.id.slice(-6)}
+                </span>
               </div>
 
               {activeOrder.driver_first_name && (
-                <div className="pt-1 text-[13px] text-[#171717] flex items-center justify-between">
-                  <span>
-                    {activeOrder.driver_first_name} • {activeOrder.vehicle_brand}{' '}
-                    {activeOrder.vehicle_model} ({activeOrder.vehicle_color})
-                  </span>
-                  <span className="px-2 py-0.5 rounded-[8px] bg-white font-mono text-[12px]">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-[12px] bg-slate-50 border border-slate-200">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold text-[#0F172A] truncate">
+                      {activeOrder.driver_first_name}
+                    </div>
+                    <div className="text-[12px] text-slate-600 truncate">
+                      {activeOrder.vehicle_brand} {activeOrder.vehicle_model} • {activeOrder.vehicle_color}
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-[8px] bg-[#0F172A] text-[#FFC107] font-mono text-[12px] font-semibold tracking-wide shrink-0">
                     {activeOrder.vehicle_plate}
                   </span>
                 </div>
               )}
 
+              {activeOrder.driver_first_name && !['completed', 'cancelled'].includes(activeOrder.status) && (
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={activeOrder.driver_phone ? `tel:${activeOrder.driver_phone}` : undefined}
+                    className="flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#16A34A] text-white text-[13px] font-semibold shadow-xs"
+                  >
+                    <MIcon name="call" className="text-[17px]" />
+                    <span>Qo‘ng‘iroq</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnreadChat(0);
+                      setChatOpen(true);
+                    }}
+                    className="relative flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#0F172A] text-[#FFC107] text-[13px] font-semibold shadow-xs"
+                  >
+                    <MIcon name="chat" className="text-[17px]" />
+                    <span>Xabar</span>
+                    {unreadChat > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-[#DC2626] text-white text-[10px] flex items-center justify-center font-semibold">
+                        {unreadChat}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+
               {['arrived', 'waiting'].includes(activeOrder.status) && (
-                <div className="pt-2">
+                <div>
                   {waitCountdown > 0 ? (
-                    <div className="p-2.5 rounded-[12px] bg-[#16A36A]/15 text-[#16A36A] text-[14px] font-medium text-center">
+                    <div className="p-2.5 rounded-[12px] bg-[#16A34A]/15 border border-[#16A34A]/25 text-[#15803D] text-[14px] font-semibold text-center tabular-nums">
                       Bepul kutish: {waitCountdown} soniya
                     </div>
                   ) : (
-                    <div className="p-2.5 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[14px] font-medium flex justify-between">
+                    <div className="p-2.5 rounded-[12px] bg-[#DC2626]/10 border border-[#DC2626]/25 text-[#B91C1C] text-[14px] font-semibold flex justify-between tabular-nums">
                       <span>Pullik kutish ({paidWaitInfo.seconds} s)</span>
                       <span>{formatSum(paidWaitInfo.charge)}</span>
                     </div>
@@ -1059,7 +1138,7 @@ export default function App() {
                   type="button"
                   disabled={busy}
                   onClick={handleCancelOrder}
-                  className="w-full py-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] font-medium text-[14px]"
+                  className="w-full py-3.5 rounded-[12px] bg-[#DC2626] hover:bg-[#B91C1C] text-white font-semibold text-[14px] shadow-xs transition disabled:opacity-50"
                 >
                   Buyurtmani bekor qilish
                 </button>
@@ -1068,6 +1147,84 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* Customer Order Chat Modal */}
+      {chatOpen && activeOrder && (
+        <div className="fixed inset-0 bg-black/50 z-[820] flex items-end justify-center">
+          <div className="bg-white w-full max-w-md rounded-t-[24px] p-4 space-y-3 h-[68dvh] flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+              <div className="font-semibold text-[15px] text-[#0F172A] flex items-center gap-2">
+                <MIcon name="chat" className="text-[18px] text-[#FFC107]" />
+                <span>Haydovchi bilan chat</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatOpen(false)}
+                className="p-1.5 rounded-full bg-slate-100 text-slate-700"
+              >
+                <MIcon name="close" className="text-[18px]" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {chatMessages.length === 0 ? (
+                <div className="text-center text-[13px] text-slate-400 pt-10">
+                  Hozircha xabarlar yo‘q
+                </div>
+              ) : (
+                chatMessages.map((m) => {
+                  const mine = m.sender_role === 'customer';
+                  return (
+                    <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                      <div
+                        className={`max-w-[80%] px-3 py-2 rounded-[14px] text-[13px] ${
+                          mine
+                            ? 'bg-[#FFC107] text-[#0F172A]'
+                            : 'bg-slate-100 text-[#0F172A]'
+                        }`}
+                      >
+                        {m.message}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const text = chatInput.trim();
+                if (!text) return;
+                setChatInput('');
+                try {
+                  const msg = await apiFetch(`/api/orders/${activeOrder.id}/chat`, {
+                    method: 'POST',
+                    body: JSON.stringify({ message: text }),
+                  });
+                  if (msg?.id) {
+                    setChatMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
+                  }
+                } catch {
+                  // ignore
+                }
+              }}
+              className="flex items-center gap-2 pt-2 border-t border-slate-200"
+            >
+              <input
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Xabar yozing..."
+                className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-slate-100 text-[14px] text-[#0F172A] outline-none"
+              />
+              <button
+                type="submit"
+                className="h-10 w-10 rounded-[12px] bg-[#0F172A] text-[#FFC107] flex items-center justify-center shrink-0"
+              >
+                <MIcon name="send" className="text-[18px]" />
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* First-time Phone Number Modal */}
       {phoneModalOpen && (

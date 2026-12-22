@@ -38,10 +38,10 @@ export function DriverMap({
       center,
       zoom: 15,
       zoomControl: false,
+      attributionControl: false,
       touchZoom: true,
     });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
     }).addTo(map);
     const group = L.layerGroup().addTo(map);

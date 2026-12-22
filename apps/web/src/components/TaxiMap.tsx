@@ -94,10 +94,10 @@ export function TaxiMap({
       center,
       zoom: 13,
       zoomControl: true,
+      attributionControl: false,
     });
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
       maxZoom: 19,
     }).addTo(map);
 
