@@ -41,7 +41,7 @@ export function DriverMap({
       attributionControl: false,
       touchZoom: true,
     });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
       maxZoom: 19,
     }).addTo(map);
     const group = L.layerGroup().addTo(map);

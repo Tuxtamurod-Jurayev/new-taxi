@@ -125,6 +125,7 @@ export default function App() {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [chatErr, setChatErr] = useState<string | null>(null);
   const [unreadChat, setUnreadChat] = useState(0);
   const [liveMeter, setLiveMeter] = useState<{
     distanceKm: number;
@@ -282,20 +283,36 @@ export default function App() {
     };
   }, [socket, chatOpen]);
 
-  // Load chat history for active order
+  // Load and poll chat history every 2.5s for active order
   useEffect(() => {
     if (!activeOrder?.id || ['completed', 'cancelled'].includes(activeOrder.status)) {
       setChatMessages([]);
       setUnreadChat(0);
       setChatOpen(false);
+      setChatErr(null);
       return;
     }
-    apiFetch(`/api/orders/${activeOrder.id}/chat`)
-      .then((msgs) => {
-        if (Array.isArray(msgs)) setChatMessages(msgs);
-      })
-      .catch(() => {});
-  }, [activeOrder?.id]);
+    const fetchChat = () => {
+      apiFetch(`/api/orders/${activeOrder.id}/chat`)
+        .then((msgs) => {
+          if (!Array.isArray(msgs)) return;
+          setChatMessages((prev) => {
+            if (msgs.length > prev.length && !chatOpen) {
+              const incoming = msgs.slice(prev.length).filter((m) => m.sender_role !== 'customer');
+              if (incoming.length > 0) {
+                setUnreadChat((u) => u + incoming.length);
+                speakUz('Haydovchidan yangi xabar');
+              }
+            }
+            return msgs;
+          });
+        })
+        .catch(() => {});
+    };
+    fetchChat();
+    const timer = setInterval(fetchChat, 2500);
+    return () => clearInterval(timer);
+  }, [activeOrder?.id, activeOrder?.status, chatOpen]);
 
   useEffect(() => {
     if (socket && activeOrder?.id) {
@@ -554,7 +571,7 @@ export default function App() {
           type="button"
           onClick={() => setMenuOpen(true)}
           aria-label="Menyu"
-          className="h-11 w-11 rounded-[12px] bg-white border border-black/5 shadow-md flex items-center justify-center text-[#171717]"
+          className="h-11 w-11 rounded-[12px] bg-[#151C26]/95 border border-white/10 shadow-lg flex items-center justify-center text-white"
         >
           <MIcon name="menu" className="text-[22px]" />
         </button>
@@ -563,17 +580,17 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex-1 h-11 bg-white border border-black/5 rounded-[12px] px-3.5 shadow-md flex items-center gap-2.5 text-left"
+            className="flex-1 h-11 bg-[#151C26]/95 border border-white/10 rounded-[12px] px-3.5 shadow-lg flex items-center gap-2.5 text-left"
           >
             <MIcon name="search" className="text-[20px] text-[#FFC107]" />
-            <span className="text-[14px] text-[#444444] truncate">
+            <span className="text-[14px] text-slate-300 truncate">
               {dropoff ? dropoff.address : 'Qayerga boramiz?'}
             </span>
           </button>
         ) : (
-          <div className="flex-1 h-11 bg-white border border-black/5 rounded-[12px] px-3.5 shadow-md flex items-center justify-between">
-            <span className="text-[14px] font-medium text-[#171717]">YAGONA TAXI</span>
-            <span className="text-[12px] text-[#2878D0] font-medium">#{activeOrder.id.slice(-6)}</span>
+          <div className="flex-1 h-11 bg-[#151C26]/95 border border-white/10 rounded-[12px] px-3.5 shadow-lg flex items-center justify-between">
+            <span className="text-[14px] font-semibold text-white">YAGONA <span className="text-[#FFC107]">TAXI</span></span>
+            <span className="text-[12px] text-[#FFC107] font-mono">#{activeOrder.id.slice(-6)}</span>
           </div>
         )}
 
@@ -581,7 +598,7 @@ export default function App() {
           type="button"
           onClick={detectGpsLocation}
           aria-label="Joylashuvni aniqlash"
-          className="h-11 w-11 rounded-[12px] bg-white border border-black/5 shadow-md flex items-center justify-center text-[#2878D0]"
+          className="h-11 w-11 rounded-[12px] bg-[#151C26]/95 border border-white/10 shadow-lg flex items-center justify-center text-[#FFC107]"
         >
           <MIcon name="my_location" className="text-[20px]" />
         </button>
@@ -589,20 +606,20 @@ export default function App() {
 
       {/* Single Clean Arrival / Completion Modal */}
       {arrivalBanner && (
-        <div className="fixed inset-0 bg-black/45 z-[780] flex items-center justify-center p-6">
-          <div className="max-w-xs w-full bg-white rounded-[22px] p-6 text-center space-y-4 shadow-2xl border border-slate-100">
-            <div className="h-14 w-14 rounded-full bg-[#16A34A] text-white mx-auto flex items-center justify-center shadow-md">
+        <div className="fixed inset-0 bg-black/60 z-[780] flex items-center justify-center p-6">
+          <div className="max-w-xs w-full bg-[#151C26] border border-white/10 rounded-[22px] p-6 text-center space-y-4 shadow-2xl">
+            <div className="h-14 w-14 rounded-full bg-[#16A34A] text-white mx-auto flex items-center justify-center shadow-[0_0_20px_rgba(34,197,94,0.45)]">
               <MIcon name="check_circle" className="text-[30px]" />
             </div>
             <div className="space-y-1">
-              <div className="text-[18px] font-semibold text-[#0F172A]">{arrivalBanner}</div>
+              <div className="text-[18px] font-semibold text-white">{arrivalBanner}</div>
               {activeOrder?.driver_first_name && (
-                <div className="text-[13px] text-slate-600">
+                <div className="text-[13px] text-slate-300">
                   {activeOrder.driver_first_name} • {activeOrder.vehicle_brand} {activeOrder.vehicle_model}
                 </div>
               )}
               {activeOrder?.vehicle_plate && (
-                <div className="inline-block mt-1 px-3 py-1 rounded-[8px] bg-[#0F172A] text-[#FFC107] font-mono text-[13px] font-semibold tracking-wider">
+                <div className="inline-block mt-1 px-3 py-1 rounded-[8px] bg-[#0B1117] border border-[#FFC107]/50 text-[#FFC107] font-mono text-[13px] font-semibold tracking-wider">
                   {activeOrder.vehicle_plate}
                 </div>
               )}
@@ -842,16 +859,16 @@ export default function App() {
       )}
 
       {/* Bottom Sheet (24px top radius) */}
-      <div className="bg-white rounded-t-[24px] shadow-[0_-8px_30px_rgba(0,0,0,0.08)] p-4 space-y-3 z-30 max-h-[56vh] overflow-y-auto">
-        <div className="w-10 h-1 rounded-full bg-[#F3F4F6] mx-auto" />
+      <div className="bg-[#0F1620] border-t border-white/10 text-white rounded-t-[24px] shadow-[0_-10px_30px_rgba(0,0,0,0.45)] p-4 space-y-3 z-30 max-h-[56vh] overflow-y-auto">
+        <div className="w-10 h-1 rounded-full bg-white/20 mx-auto" />
 
         {gpsHint && !activeOrder && (
-          <div className="p-3 rounded-[12px] bg-[#FFC107]/15 text-[#171717] text-[12px] flex items-center justify-between gap-2">
+          <div className="p-3 rounded-[12px] bg-[#FFC107]/15 border border-[#FFC107]/30 text-[#FDE047] text-[12px] flex items-center justify-between gap-2">
             <span>{gpsHint}</span>
             <button
               type="button"
               onClick={detectGpsLocation}
-              className="px-3 py-1.5 rounded-[8px] bg-[#FFC107] text-[#171717] font-medium shrink-0"
+              className="px-3 py-1.5 rounded-[8px] bg-[#FFC107] text-[#0B1117] font-medium shrink-0"
             >
               Qayta urinish
             </button>
@@ -859,12 +876,12 @@ export default function App() {
         )}
 
         {error && (
-          <div className="p-3 rounded-[12px] bg-[#DC3545]/10 text-[#DC3545] text-[12px] flex items-center justify-between gap-2">
+          <div className="p-3 rounded-[12px] bg-[#EF4444]/15 border border-[#EF4444]/30 text-[#FCA5A5] text-[12px] flex items-center justify-between gap-2">
             <span>{error}</span>
             <button
               type="button"
               onClick={() => initGuestSession()}
-              className="px-3 py-1.5 rounded-[8px] bg-[#DC3545] text-white font-medium shrink-0"
+              className="px-3 py-1.5 rounded-[8px] bg-[#DC2626] text-white font-medium shrink-0"
             >
               Qayta urinish
             </button>
@@ -877,14 +894,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMapSelectTarget('pickup')}
-                className={`w-full p-3 rounded-[12px] text-left flex items-center gap-2.5 ${
-                  mapSelectTarget === 'pickup' ? 'bg-[#16A36A]/10 ring-1 ring-[#16A36A]' : 'bg-[#F3F4F6]'
+                className={`w-full p-3 rounded-[12px] text-left flex items-center gap-2.5 border ${
+                  mapSelectTarget === 'pickup'
+                    ? 'bg-[#16A34A]/15 border-[#22C55E]/50'
+                    : 'bg-[#151C26] border-white/10'
                 }`}
               >
-                <span className="h-2.5 w-2.5 rounded-full bg-[#16A36A] shrink-0" />
+                <span className="h-2.5 w-2.5 rounded-full bg-[#22C55E] shrink-0" />
                 <div className="truncate flex-1">
-                  <div className="text-[11px] text-[#444444]">Qayerdan?</div>
-                  <div className="font-medium text-[#171717] truncate">
+                  <div className="text-[11px] text-slate-400">Qayerdan?</div>
+                  <div className="font-medium text-white truncate">
                     {pickup
                       ? pickup.address
                       : gpsStatus === 'checking'
@@ -897,12 +916,12 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
-                className="w-full p-3 rounded-[12px] bg-[#F3F4F6] text-left flex items-center gap-2.5"
+                className="w-full p-3 rounded-[12px] bg-[#151C26] border border-white/10 text-left flex items-center gap-2.5"
               >
                 <span className="h-2.5 w-2.5 rounded-full bg-[#FFC107] shrink-0" />
                 <div className="truncate flex-1">
-                  <div className="text-[11px] text-[#444444]">Qayerga boramiz?</div>
-                  <div className="font-medium text-[#171717] truncate">
+                  <div className="text-[11px] text-slate-400">Qayerga boramiz?</div>
+                  <div className="font-medium text-white truncate">
                     {openTrip ? 'Erkin yo‘nalish' : dropoff ? dropoff.address : 'Manzilni tanlang'}
                   </div>
                 </div>
@@ -913,14 +932,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setOpenTrip(!openTrip)}
-                className={`px-3 py-1.5 rounded-[8px] font-medium ${
-                  openTrip ? 'bg-[#2878D0]/15 text-[#2878D0]' : 'bg-[#F3F4F6] text-[#444444]'
+                className={`px-3 py-1.5 rounded-[8px] font-medium border ${
+                  openTrip
+                    ? 'bg-[#3B82F6]/20 border-[#3B82F6]/40 text-[#93C5FD]'
+                    : 'bg-[#151C26] border-white/10 text-slate-300'
                 }`}
               >
                 {openTrip ? 'Erkin yo‘nalish' : 'Manzilni keyin aytaman'}
               </button>
               {estimate && !openTrip && (
-                <span className="text-[#2878D0] font-medium">
+                <span className="text-[#FFC107] font-medium tabular-nums">
                   {estimate.distanceKm} km • ~{estimate.durationMin} daq
                 </span>
               )}
@@ -962,9 +983,9 @@ export default function App() {
                       className={`px-2 py-2 rounded-[14px] text-center transition border ${
                         selected
                           ? isBusiness
-                            ? 'bg-slate-900 text-white border-slate-900 ring-2 ring-slate-900/20'
-                            : 'bg-[#FFF8E1] border-[#FFC107] ring-2 ring-[#FFC107]/70 text-[#0F172A]'
-                          : 'bg-white border-slate-200 text-[#0F172A]'
+                            ? 'bg-[#1E2736] text-white border-[#FFC107]/50 ring-1 ring-[#FFC107]/40'
+                            : 'bg-[#FFC107]/15 border-[#FFC107] ring-1 ring-[#FFC107]/80 text-white'
+                          : 'bg-[#151C26] border-white/10 text-slate-200'
                       }`}
                     >
                       <div className="h-10 flex items-center justify-center mb-1">
@@ -974,15 +995,15 @@ export default function App() {
                           className={`h-10 w-auto max-w-full object-contain ${isBusiness ? 'opacity-65' : ''}`}
                         />
                       </div>
-                      <div className={`text-[12px] font-medium leading-tight ${selected && isBusiness ? 'text-white' : 'text-[#0F172A]'}`}>
+                      <div className="text-[12px] font-medium leading-tight text-white">
                         {tar.name}
                       </div>
                       {isBusiness ? (
-                        <div className={`text-[10px] font-medium mt-0.5 leading-tight ${selected ? 'text-amber-400' : 'text-[#DC2626]'}`}>
+                        <div className="text-[10px] font-medium mt-0.5 leading-tight text-[#F87171]">
                           Mavjud emas
                         </div>
                       ) : (
-                        <div className="text-[12px] font-semibold text-[#0F172A] mt-0.5 leading-tight tabular-nums">
+                        <div className={`text-[12px] font-semibold mt-0.5 leading-tight tabular-nums ${selected ? 'text-[#FFC107]' : 'text-slate-200'}`}>
                           {formatSum(
                             !openTrip && estimate && selected ? estimate.estimatedPrice : tar.base_fare,
                           )}
@@ -995,7 +1016,7 @@ export default function App() {
             </div>
 
             {selectedTariff === 'tar_business' && (
-              <div className="px-3 py-2 rounded-[12px] bg-[#DC2626]/10 border border-[#DC2626]/25 text-[#B91C1C] text-[12px] font-medium text-center">
+              <div className="px-3 py-2 rounded-[12px] bg-[#EF4444]/15 border border-[#EF4444]/30 text-[#FCA5A5] text-[12px] font-medium text-center">
                 Hozirda Biznes tarifi mavjud emas
               </div>
             )}
@@ -1027,9 +1048,9 @@ export default function App() {
           </>
         ) : (
           <div className="space-y-3">
-            <div className="p-4 rounded-[18px] bg-white border border-slate-200 shadow-xs space-y-3">
+            <div className="p-4 rounded-[18px] bg-[#151C26] border border-white/10 shadow-lg space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[17px] font-semibold text-[#0F172A]">
+                <div className="text-[17px] font-semibold text-white">
                   {activeOrder.status === 'searching' && 'Haydovchi qidirilmoqda...'}
                   {activeOrder.status === 'accepted' && 'Haydovchi yo‘lga chiqdi'}
                   {activeOrder.status === 'arriving' && 'Haydovchi kelmoqda'}
@@ -1037,22 +1058,22 @@ export default function App() {
                   {activeOrder.status === 'in_progress' && 'Safarda'}
                   {activeOrder.status === 'completed' && 'Manzilga yetib keldingiz'}
                 </div>
-                <span className="px-2.5 py-0.5 rounded-[8px] bg-slate-100 text-slate-600 font-mono text-[11px] font-medium shrink-0">
+                <span className="px-2.5 py-0.5 rounded-[8px] bg-[#1E2736] text-[#FFC107] font-mono text-[11px] font-medium shrink-0">
                   #{activeOrder.id.slice(-6)}
                 </span>
               </div>
 
               {activeOrder.driver_first_name && (
-                <div className="flex items-center justify-between gap-2 p-2.5 rounded-[12px] bg-slate-50 border border-slate-200">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-[12px] bg-[#1E2736] border border-white/10">
                   <div className="min-w-0">
-                    <div className="text-[14px] font-semibold text-[#0F172A] truncate">
+                    <div className="text-[14px] font-semibold text-white truncate">
                       {activeOrder.driver_first_name}
                     </div>
-                    <div className="text-[12px] text-slate-600 truncate">
+                    <div className="text-[12px] text-slate-300 truncate">
                       {activeOrder.vehicle_brand} {activeOrder.vehicle_model} • {activeOrder.vehicle_color}
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 rounded-[8px] bg-[#0F172A] text-[#FFC107] font-mono text-[12px] font-semibold tracking-wide shrink-0">
+                  <span className="px-2.5 py-1 rounded-[8px] bg-[#0B1117] border border-[#FFC107]/50 text-[#FFC107] font-mono text-[12px] font-semibold tracking-wide shrink-0">
                     {activeOrder.vehicle_plate}
                   </span>
                 </div>
@@ -1073,7 +1094,7 @@ export default function App() {
                       setUnreadChat(0);
                       setChatOpen(true);
                     }}
-                    className="relative flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#0F172A] text-[#FFC107] text-[13px] font-semibold shadow-xs"
+                    className="relative flex items-center justify-center gap-2 py-2.5 rounded-[12px] bg-[#1E2736] border border-[#FFC107]/40 text-[#FFC107] text-[13px] font-semibold shadow-xs"
                   >
                     <MIcon name="chat" className="text-[17px]" />
                     <span>Xabar</span>
@@ -1150,21 +1171,26 @@ export default function App() {
 
       {/* Customer Order Chat Modal */}
       {chatOpen && activeOrder && (
-        <div className="fixed inset-0 bg-black/50 z-[820] flex items-end justify-center">
-          <div className="bg-white w-full max-w-md rounded-t-[24px] p-4 space-y-3 h-[68dvh] flex flex-col shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-              <div className="font-semibold text-[15px] text-[#0F172A] flex items-center gap-2">
+        <div className="fixed inset-0 bg-black/60 z-[820] flex items-end justify-center">
+          <div className="bg-[#151C26] border-t border-white/10 w-full max-w-md rounded-t-[24px] p-4 space-y-3 h-[68dvh] flex flex-col shadow-2xl text-white">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+              <div className="font-semibold text-[15px] text-white flex items-center gap-2">
                 <MIcon name="chat" className="text-[18px] text-[#FFC107]" />
                 <span>Haydovchi bilan chat</span>
               </div>
               <button
                 type="button"
                 onClick={() => setChatOpen(false)}
-                className="p-1.5 rounded-full bg-slate-100 text-slate-700"
+                className="p-1.5 rounded-full bg-[#1E2736] text-slate-300"
               >
                 <MIcon name="close" className="text-[18px]" />
               </button>
             </div>
+            {chatErr && (
+              <div className="px-3 py-2 rounded-[10px] bg-[#EF4444]/20 text-[#FCA5A5] text-[12px]">
+                {chatErr}
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto space-y-2 pr-1">
               {chatMessages.length === 0 ? (
                 <div className="text-center text-[13px] text-slate-400 pt-10">
@@ -1178,8 +1204,8 @@ export default function App() {
                       <div
                         className={`max-w-[80%] px-3 py-2 rounded-[14px] text-[13px] ${
                           mine
-                            ? 'bg-[#FFC107] text-[#0F172A]'
-                            : 'bg-slate-100 text-[#0F172A]'
+                            ? 'bg-[#FFC107] text-[#0B1117]'
+                            : 'bg-[#1E2736] text-white border border-white/10'
                         }`}
                       >
                         {m.message}
@@ -1194,6 +1220,7 @@ export default function App() {
                 e.preventDefault();
                 const text = chatInput.trim();
                 if (!text) return;
+                setChatErr(null);
                 setChatInput('');
                 try {
                   const msg = await apiFetch(`/api/orders/${activeOrder.id}/chat`, {
@@ -1203,21 +1230,22 @@ export default function App() {
                   if (msg?.id) {
                     setChatMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
                   }
-                } catch {
-                  // ignore
+                } catch (err: any) {
+                  setChatErr(err?.message || 'Xabar yuborilmadi');
+                  setChatInput(text);
                 }
               }}
-              className="flex items-center gap-2 pt-2 border-t border-slate-200"
+              className="flex items-center gap-2 pt-2 border-t border-white/10"
             >
               <input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Xabar yozing..."
-                className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-slate-100 text-[14px] text-[#0F172A] outline-none"
+                className="flex-1 px-3.5 py-2.5 rounded-[12px] bg-[#1E2736] border border-white/10 text-[14px] text-white placeholder-slate-400 outline-none"
               />
               <button
                 type="submit"
-                className="h-10 w-10 rounded-[12px] bg-[#0F172A] text-[#FFC107] flex items-center justify-center shrink-0"
+                className="h-10 w-10 rounded-[12px] bg-[#FFC107] text-[#0B1117] flex items-center justify-center shrink-0"
               >
                 <MIcon name="send" className="text-[18px]" />
               </button>

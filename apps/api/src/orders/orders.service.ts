@@ -1453,7 +1453,7 @@ export class OrdersService implements OnModuleDestroy {
     role: string,
     message: string,
   ) {
-    this.assertOrderParticipant(orderId, userId);
+    const order = this.assertOrderParticipant(orderId, userId);
     if (!message?.trim()) throw new BadRequestException('Xabar matni bo‘sh');
 
     const id = uid('msg');
@@ -1473,7 +1473,12 @@ export class OrdersService implements OnModuleDestroy {
       )
       .get(id);
 
-    this.gateway.emitChatMessage(orderId, created);
+    this.gateway.emitChatMessage(
+      orderId,
+      created,
+      order.customer_user_id,
+      order.driver_user_id,
+    );
     return created;
   }
 

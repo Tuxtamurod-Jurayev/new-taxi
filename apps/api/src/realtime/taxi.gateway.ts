@@ -119,8 +119,19 @@ export class TaxiGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  emitChatMessage(orderId: string, msg: any) {
+  emitChatMessage(
+    orderId: string,
+    msg: any,
+    customerUserId?: string,
+    driverUserId?: string,
+  ) {
     this.server.to(`order:${orderId}`).emit('chat:message', msg);
+    if (customerUserId) {
+      this.server.to(`user:${customerUserId}`).emit('chat:message', msg);
+    }
+    if (driverUserId) {
+      this.server.to(`user:${driverUserId}`).emit('chat:message', msg);
+    }
   }
 
   emitCallIncoming(orderId: string, payload: any) {

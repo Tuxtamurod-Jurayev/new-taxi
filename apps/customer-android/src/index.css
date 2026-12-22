@@ -2,13 +2,13 @@
 
 :root {
   --yg-yellow: #FFC107;
-  --yg-black: #171717;
-  --yg-white: #FFFFFF;
-  --yg-gray-bg: #F3F4F6;
-  --yg-gray-text: #444444;
-  --yg-green: #16A36A;
-  --yg-red: #DC3545;
-  --yg-blue: #2878D0;
+  --yg-black: #0B1117;
+  --yg-white: #151C26;
+  --yg-gray-bg: #0B1117;
+  --yg-gray-text: #94A3B8;
+  --yg-green: #22C55E;
+  --yg-red: #EF4444;
+  --yg-blue: #3B82F6;
 }
 
 .leaflet-control-attribution {
